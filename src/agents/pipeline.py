@@ -4,6 +4,7 @@ SRE pipeline orchestrator — wires TriageAgent → InvestigationAgent → Postm
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
@@ -65,33 +66,44 @@ def run_pipeline(
     Returns a dict with: incident_id, plan, findings, report
     """
     incident = incident if incident is not None else load_incident(incident_id)
+    incident = dict(incident)
+    incident["trace_id"] = incident.get("trace_id") or (
+        f"trace-{uuid.uuid4().hex[:16]}"
+    )
     llm = HelloAgentsLLM(verbose=verbose)
 
+    def pipeline_emit(event: Dict[str, Any]) -> None:
+        payload = dict(event)
+        payload.setdefault("trace_id", incident["trace_id"])
+        _emit(emit, payload)
+
     # Stage 1: Triage — Plan-and-Solve
-    _emit(emit, {"type": "stage", "stage": 1, "name": "TRIAGE", "status": "start"})
-    triage = TriageAgent(llm, emit=emit, verbose=verbose)
+    pipeline_emit({"type": "stage", "stage": 1, "name": "TRIAGE", "status": "start"})
+    triage = TriageAgent(llm, emit=pipeline_emit, verbose=verbose)
     plan = triage.run(incident)
-    _emit(emit, {"type": "stage", "stage": 1, "name": "TRIAGE", "status": "end"})
+    pipeline_emit({"type": "stage", "stage": 1, "name": "TRIAGE", "status": "end"})
 
     # Stage 2: Investigation — ReAct
-    _emit(emit, {"type": "stage", "stage": 2, "name": "INVESTIGATION", "status": "start"})
-    investigator = InvestigationAgent(llm, incident, str(RUNBOOKS_DIR), emit=emit, verbose=verbose)
+    pipeline_emit({"type": "stage", "stage": 2, "name": "INVESTIGATION", "status": "start"})
+    investigator = InvestigationAgent(llm, incident, str(RUNBOOKS_DIR), emit=pipeline_emit, verbose=verbose)
     findings = investigator.run(plan)
-    _emit(emit, {"type": "stage", "stage": 2, "name": "INVESTIGATION", "status": "end"})
+    pipeline_emit({"type": "stage", "stage": 2, "name": "INVESTIGATION", "status": "end"})
 
     # Stage 3: Post-mortem — Reflection
-    _emit(emit, {"type": "stage", "stage": 3, "name": "POST-MORTEM", "status": "start"})
-    postmortem = PostmortemAgent(llm, emit=emit, verbose=verbose)
+    pipeline_emit({"type": "stage", "stage": 3, "name": "POST-MORTEM", "status": "start"})
+    postmortem = PostmortemAgent(llm, emit=pipeline_emit, verbose=verbose)
     report = postmortem.run(incident, findings)
-    _emit(emit, {"type": "stage", "stage": 3, "name": "POST-MORTEM", "status": "end"})
+    pipeline_emit({"type": "stage", "stage": 3, "name": "POST-MORTEM", "status": "end"})
 
     result = {
         "incident_id": incident_id,
         "service": incident["service"],
         "severity": incident["severity"],
+        "environment": incident.get("environment"),
+        "trace_id": incident["trace_id"],
         "plan": plan,
         "findings": findings,
         "report": report,
     }
-    _emit(emit, {"type": "report", "report": report})
+    pipeline_emit({"type": "report", "report": report})
     return result

@@ -5,6 +5,8 @@ route:
   group_by:
     - alertname
     - service
+    - environment
+    - cluster
   group_wait: 5s
   group_interval: 30s
   repeat_interval: 5m

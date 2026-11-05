@@ -21,6 +21,8 @@ flowchart LR
     API --> 数据库[(MySQL)]
     API -->|Plan / ReAct / Reflection| 大模型[OpenAI 兼容模型]
     API -->|/metrics| Prometheus
+    API -->|query_range| Prometheus
+    API -->|_search DSL| Elasticsearch[(Elasticsearch / ELK)]
     模拟指标[模拟业务指标] --> Prometheus
     Prometheus -->|触发告警| Alertmanager
     Prometheus --> Grafana
@@ -39,10 +41,15 @@ flowchart LR
 - [x] MySQL 连接池、Token 哈希存储和旧库幂等迁移。
 - [x] 注册、登录、登出、安全问题找回密码和 PBKDF2 加盐哈希。
 - [x] HttpOnly Cookie 鉴权 SSE，默认不再把长期 Token 放入 URL。
-- [x] 多事故并发调查、进度条、卡片最小化和用户隔离历史报告。
-- [x] 历史报告分页、按用户隔离，以及只读系统告警报告。
+- [x] 多事故并发调查、进度条、标签页工作区和用户隔离历史报告。
+- [x] 历史报告分页、来源筛选、用户隔离和系统共享报告管理。
+- [x] 历史报告多选批量删除、标签页切换和 Markdown 下载。
 - [x] LLM 分类重试、指数退避、总时间预算和错误透传。
 - [x] Alertmanager Webhook 接入、告警指纹、重复抑制和后台调查。
+- [x] 原始 Alertmanager Payload 落库、trace ID 和严格告警上下文校验。
+- [x] Prometheus `query_range` 与 Elasticsearch 日志实时查询。
+- [x] 版本化服务/数据源/字段映射，支持 `service + environment + cluster` 隔离。
+- [x] 结构化 Evidence，区分成功证据、无数据和查询失败。
 - [x] `/health`、`/ready` 和 `/metrics` 运维端点。
 - [x] Prometheus 应用指标、告警规则和预配置 Grafana 面板。
 - [x] 非 root Docker 镜像和完整 Docker Compose 部署。
@@ -55,7 +62,7 @@ flowchart LR
 - **大模型**：任意 OpenAI 兼容 API（AIHubmix、ModelScope/Qwen、OpenAI、DeepSeek 等）。
 - **后端**：FastAPI、Uvicorn、Prometheus Client。
 - **存储**：JSON 故障剧本、YAML Runbook、MySQL 5.7/8.x、DBUtils 连接池。
-- **监控**：Prometheus、Alertmanager、Grafana。
+- **监控**：Prometheus、Alertmanager、Elasticsearch、Kibana、Grafana。
 - **部署**：Docker、Docker Compose、Kustomize、Kind、Kubernetes。
 - **前端**：原生 HTML/CSS/JavaScript，使用 SSE 接收实时事件。
 - **测试与 CI**：pytest、pytest-cov、GitHub Actions。
@@ -83,6 +90,7 @@ LLM_API_KEY=你的密钥
 LLM_BASE_URL=https://api.example.com/v1
 LLM_MODEL_ID=你的模型名称
 WEBHOOK_TOKEN=change-this-token
+DATA_SOURCE_MODE=sample
 ```
 
 启动完整环境：
@@ -93,6 +101,10 @@ docker compose ps
 ```
 
 即使 LLM Key 暂时无效，应用也可以启动并保持健康；只有真正执行事故调查时才会调用模型。
+
+`DATA_SOURCE_MODE=sample` 使用内置故障数据。切换为 `live` 后，应用会查询
+Prometheus 和 Elasticsearch；本地 ELK 地址为 `http://localhost:9201`，
+详细映射和接入步骤见 [真实数据源接入手册](docs/data-sources.md)。
 
 ### 方式二：本地运行
 
@@ -141,6 +153,8 @@ jupyter lab
 | OpenAPI 文档 | http://localhost:8000/docs | 交互式接口文档 |
 | Prometheus | http://localhost:9090 | 指标查询和告警规则 |
 | Alertmanager | http://localhost:9093 | 告警路由和状态 |
+| Elasticsearch | http://localhost:9201 | ELK 日志查询 API |
+| Kibana | http://localhost:5601 | 日志索引与查询界面 |
 | Grafana | http://localhost:3000 | SRE 监控面板 |
 | 模拟指标服务 | http://localhost:8001/metrics | 三个模拟业务的指标 |
 
@@ -170,9 +184,10 @@ http://localhost:3000/d/sre-oncall-agent
 2. 登录后选择故障样例，点击“开始调查”。
 3. 页面通过 SSE 实时展示分诊、工具调用、证据收集和复盘过程。
 4. 调查完成后，报告自动写入 MySQL 并显示在历史报告中。
-5. 支持按事故关键词搜索、分页加载、单条删除和清空当前用户历史报告。
+5. 支持按关键词和报告来源筛选，可多选批量删除或下载 Markdown。
+6. 打开多个历史报告时使用横向标签页切换，不再纵向堆叠。
 
-多个事故可以并发调查，每个事故拥有独立卡片、进度条和最小化按钮。
+多个调查和报告共享单一标签工作区，同一时间只展示当前标签内容。
 
 ## 🔌 API 端点
 
@@ -196,9 +211,11 @@ http://localhost:3000/d/sre-oncall-agent
 | `POST` | `/incidents/investigate` | 同步执行完整调查 |
 | `GET` | `/incidents/investigate/stream` | SSE 流式执行调查 |
 | `GET` | `/incidents/{id}/report` | 获取当前进程中的报告 |
-| `GET` | `/incidents/reports` | 历史报告分页、用户隔离和关键词搜索 |
+| `GET` | `/incidents/reports` | 历史报告分页、关键词搜索和 `all/mine/system` 来源筛选 |
 | `GET` | `/incidents/reports/{rid}` | 获取单条历史报告 |
-| `DELETE` | `/incidents/reports/{rid}` | 删除单条历史报告 |
+| `GET` | `/incidents/reports/{rid}/download` | 下载 Markdown 报告 |
+| `POST` | `/incidents/reports/batch-delete` | 按 ID 批量删除个人或系统报告 |
+| `DELETE` | `/incidents/reports/{rid}` | 删除单条个人或系统报告 |
 | `DELETE` | `/incidents/reports` | 清空当前用户的历史报告 |
 
 除健康检查、就绪检查、指标和 Webhook 外，事故接口需要 Bearer Token 或 HttpOnly 会话 Cookie。浏览器发起 SSE 前会调用 `/auth/session` 建立 Cookie，因此默认不再通过 URL 传递长期 Token。旧查询参数鉴权默认关闭，只可通过 `ALLOW_LEGACY_QUERY_TOKEN=true` 临时启用。
@@ -261,7 +278,7 @@ curl -X POST http://localhost:8000/incidents/investigate \
 - 主应用使用非 root 用户运行。
 - MySQL 启动阶段支持有界重试，避免数据库尚未就绪时应用崩溃。
 - `/health` 与 `/ready` 分离，适合容器和 Kubernetes 探针。
-- Compose 自动启动应用、MySQL、Prometheus、Alertmanager、Grafana 和模拟指标服务。
+- Compose 自动启动应用、MySQL、Prometheus、Alertmanager、Elasticsearch、Kibana、Grafana 和模拟指标服务。
 
 ### 可观测性
 
@@ -272,16 +289,16 @@ curl -X POST http://localhost:8000/incidents/investigate \
 
 ### 测试与 CI
 
-- 当前包含 53 个 pytest 测试。
-- 测试覆盖 Token 哈希迁移、Cookie 鉴权、报告隔离和分页、连接池、告警去重、LLM 重试、路径安全、工具层和 Agent 流水线。
-- Python 3.12 环境测试覆盖率约 77%。
+- 当前包含 85 个默认测试和 3 个真实数据源集成测试。
+- 测试覆盖 Token 哈希迁移、Cookie 鉴权、报告隔离和分页、连接池、告警落库与去重、LLM 重试、Prometheus/ELK 响应、超时、脱敏、Evidence 和 Agent 流水线。
+- 当前默认测试覆盖率为 82.48%。
 - GitHub Actions 检查测试、Compose、Kubernetes 清单和镜像构建。
 
 ### 可靠性与安全
 
 - MySQL 使用可配置连接池，不再为每次查询新建物理连接。
 - Token 数据库只保存 SHA-256 哈希，启动时自动迁移旧明文 Token。
-- 手动报告按用户隔离，自动告警报告标记为只读系统报告。
+- 手动报告按用户隔离，自动告警报告使用 `system` 所有者作为共享报告，可在二次确认后删除。
 - 历史报告支持 `limit`、`offset` 和加载更多。
 - LLM 对 429、5xx、网络错误和空响应执行有界重试，认证与模型配置错误立即失败。
 
@@ -323,7 +340,7 @@ curl -X POST http://localhost:8000/incidents/investigate \
 .\.venv\Scripts\python.exe -m pytest --cov=src --cov-report=term-missing --cov-fail-under=70
 ```
 
-测试不需要真实 MySQL、真实 LLM 或外部网络，相关依赖全部使用 Mock。
+默认测试不需要真实 MySQL、真实 LLM 或外部网络，相关依赖全部使用 Mock。真实 Prometheus/ELK 集成测试的运行方法见 [数据源接入手册](docs/data-sources.md)。
 
 ## ☸️ Kubernetes 部署
 
@@ -340,6 +357,7 @@ Kubernetes 资源位于 `deploy/k8s`。完整步骤见 [Kubernetes 部署说明]
 - [项目完整理解与操作手册](docs/project-handbook.md)
 - [功能验证测试文档](docs/feature-acceptance-test.md)
 - [架构说明](docs/architecture.md)
+- [真实数据源接入手册](docs/data-sources.md)
 - [运维 Runbook](docs/runbooks/sre-oncall-agent.md)
 - [故障演练](docs/fault-drills.md)
 - [面试演示指南](docs/interview-guide.md)
@@ -352,12 +370,20 @@ Kubernetes 资源位于 `deploy/k8s`。完整步骤见 [Kubernetes 部署说明]
 - [x] Docker Compose 和一键启动。
 - [x] 三节点 Kubernetes 部署和故障演练。
 - [ ] 将告警去重、运行状态和 SSE 广播迁移到 Redis，支持多副本。
-- [ ] 接入 Loki 或真实业务日志，替换模拟日志数据。
+- [x] 接入 Elasticsearch 真实业务日志，并保留样例演示模式。
+- [x] Prometheus `query_range`、版本化数据源映射和结构化证据。
 - [ ] 增加真实 Kubernetes 指标和 Pod 级调查工具。
 - [ ] 增加 Runbook 安全执行、审计日志和 API 限流。
 
 ## 📝 项目更新日志
 
+- **2026-11 真实数据源生产化**
+  - Alertmanager 原始 Payload 和标准化上下文写入 `alert_events`。
+  - Prometheus `query_range` 与 Elasticsearch `_search` 实时查询。
+  - 增加熔断、重试、超时、返回限制、日志脱敏和 trace ID。
+  - 增加 `sample/live` 模式及本地 Elasticsearch/Kibana 环境。
+  - Agent Evidence 区分成功、无数据和查询失败。
+  - 历史报告支持来源筛选、多选批量删除、标签页切换和 Markdown 下载。
 - **2026-10 工程化增强**
   - 增加主应用 Dockerfile、非 root 运行和健康检查。
   - 增加 MySQL 启动重试、`/ready`、数据库索引和过期 Token 清理。

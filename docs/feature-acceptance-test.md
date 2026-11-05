@@ -8,7 +8,7 @@
 - Token 哈希存储与旧数据迁移。
 - HttpOnly Cookie 与 SSE 鉴权。
 - 历史报告用户隔离。
-- 历史报告分页与前端“加载更多”。
+- 历史报告分页、来源筛选、批量删除、标签页展示和 Markdown 下载。
 - LLM 重试、退避、总时间预算和错误透传。
 - Docker、Prometheus、Grafana 和 Kubernetes 运行状态。
 
@@ -20,14 +20,14 @@
 
 ## 二、开发侧自测结论
 
-截至 2026-10-29，开发侧已完成以下验证：
+截至 2026-11-04，开发侧已完成以下验证：
 
 | 验证项 | 结果 |
 |---|---|
-| Python 单元与接口测试 | 53 个测试全部通过 |
-| 测试覆盖率 | 77.40%，CI 门槛 70% |
+| Python 单元与接口测试 | 85 个默认测试通过，3 个真实数据源集成测试通过 |
+| 测试覆盖率 | 82.48%，CI 门槛 70% |
 | Python 3.12 容器测试 | 通过 |
-| Docker Compose 服务 | 6 个服务健康 |
+| Docker Compose 服务 | 应用、MySQL、Prometheus、Elasticsearch 等核心服务健康 |
 | MySQL 连接池 | 返回 `PooledDedicatedDBConnection` 和字典游标 |
 | Token 迁移 | 数据库中 `is_hashed=0` 的数量为 0 |
 | Cookie 鉴权 | 登录后可仅凭 Cookie 调用受保护接口 |
@@ -68,6 +68,7 @@ docker compose ps
 - `app` 为 healthy。
 - `mysql` 为 healthy。
 - `prometheus` 和 `alertmanager` 为 healthy。
+- `elasticsearch` 为 healthy；Kibana 可通过 `http://localhost:5601` 访问。
 - `grafana` 和 `demo-exporter` 正常运行。
 
 ### 3.3 查看启动日志
@@ -113,16 +114,27 @@ Invoke-RestMethod http://localhost:8000/ready
 
 预期：
 
-- 53 个测试通过。
+- 85 个默认测试通过。
 - 覆盖率不低于 70%。
-- 没有测试直接访问真实 LLM 或真实 MySQL。
+- 默认测试不访问真实 LLM、MySQL、Prometheus 或 Elasticsearch；真实数据源由显式集成测试覆盖。
 
 通过标准：
 
 ```text
-53 passed
+85 passed, 3 skipped
 Required test coverage of 70% reached
 ```
+
+启动本地 Prometheus/Elasticsearch 后执行真实集成测试：
+
+```powershell
+$env:RUN_INTEGRATION_TESTS="1"
+$env:PROMETHEUS_URL="http://localhost:9090"
+$env:ELK_URL="http://localhost:9201"
+.\.venv\Scripts\python.exe -m pytest tests/test_live_integration.py -q
+```
+
+预期为 `3 passed`。
 
 ### TC-AUTO-002：LLM 重试专项测试
 
@@ -345,15 +357,16 @@ Invoke-RestMethod "http://localhost:8000/incidents/reports?limit=50&offset=0" `
 - B 的列表中不能出现 `owner_username` 为 A 的报告。
 - `owner_username` 为 `system` 的自动告警报告可以同时被 A、B 查看。
 
-### TC-REP-002：系统告警报告只读
+### TC-REP-002：系统共享报告筛选与删除
 
 在页面查看 `owner_username=system` 的报告。
 
 预期：
 
 - 报告显示“系统”标识。
-- 页面不显示删除按钮。
-- 登录用户可以查看，但只有报告所有者可以删除个人报告。
+- 来源筛选切换到“系统”后只显示系统报告。
+- 系统报告可下载，也可勾选后批量删除。
+- 删除前提示“会影响所有用户”，二次确认后删除成功。
 
 ### TC-REP-003：接口分页字段
 
@@ -656,7 +669,7 @@ rootfs=read-only
 | TC-SEC-004 | 禁用查询 Token | 未执行 |  |  |
 | TC-SEC-005 | Cookie 属性 | 未执行 |  |  |
 | TC-REP-001 | 用户隔离 | 未执行 |  |  |
-| TC-REP-002 | 系统报告只读 | 未执行 |  |  |
+| TC-REP-002 | 系统共享报告可筛选、下载并在二次确认后删除 | 未执行 |  |  |
 | TC-REP-003 | 分页字段 | 未执行 |  |  |
 | TC-REP-004 | 加载更多 | 未执行 |  |  |
 | TC-LLM-001 | 自动重试 | 未执行 |  |  |

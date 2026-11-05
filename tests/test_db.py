@@ -74,7 +74,13 @@ def test_pool_uses_dictionary_cursor():
 
 def test_init_db_migrates_legacy_tokens_to_sha256(monkeypatch):
     statements = []
-    monkeypatch.setattr(db, "_ensure_column", lambda *_args: None)
+    monkeypatch.setattr(
+        db,
+        "_ensure_column",
+        lambda table, column, definition: statements.append(
+            f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}"
+        ),
+    )
     monkeypatch.setattr(db, "_ensure_index", lambda *_args: None)
     monkeypatch.setattr(
         db,
@@ -86,5 +92,13 @@ def test_init_db_migrates_legacy_tokens_to_sha256(monkeypatch):
 
     assert any(
         "SHA2(token, 256)" in sql and "is_hashed = 1" in sql
+        for sql in statements
+    )
+    assert any(
+        "CREATE TABLE IF NOT EXISTS alert_events" in sql
+        for sql in statements
+    )
+    assert any(
+        'ADD COLUMN `dedup_key`' in sql
         for sql in statements
     )

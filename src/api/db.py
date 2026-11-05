@@ -163,11 +163,36 @@ def init_db() -> None:
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """
     )
+    execute(
+        """
+        CREATE TABLE IF NOT EXISTS alert_events (
+            id                BIGINT       AUTO_INCREMENT PRIMARY KEY,
+            trace_id          VARCHAR(64)  NOT NULL,
+            fingerprint       VARCHAR(64)  NOT NULL,
+            dedup_key         VARCHAR(255) NOT NULL,
+            incident_id       VARCHAR(64)  NOT NULL,
+            service           VARCHAR(128) NOT NULL,
+            environment       VARCHAR(64)  NOT NULL,
+            cluster           VARCHAR(128),
+            starts_at         DATETIME,
+            received_at       DATETIME     NOT NULL,
+            payload           LONGTEXT     NOT NULL,
+            normalized        LONGTEXT     NOT NULL,
+            processing_status VARCHAR(32)  NOT NULL,
+            error_message     TEXT
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """
+    )
     _ensure_column("tokens", "is_hashed", "TINYINT(1) NOT NULL DEFAULT 0")
     _ensure_column(
         "reports",
         "owner_username",
         "VARCHAR(64) NOT NULL DEFAULT 'legacy'",
+    )
+    _ensure_column(
+        "alert_events",
+        "dedup_key",
+        "VARCHAR(255) NOT NULL DEFAULT ''",
     )
     execute(
         "UPDATE tokens SET token = SHA2(token, 256), is_hashed = 1 "
@@ -179,6 +204,27 @@ def init_db() -> None:
     _ensure_index("reports", "idx_reports_service", "service")
     _ensure_index("reports", "idx_reports_severity", "severity")
     _ensure_index("reports", "idx_reports_created_at", "created_at")
+    _ensure_index("alert_events", "idx_alert_events_trace", "trace_id")
+    _ensure_index(
+        "alert_events",
+        "idx_alert_events_fingerprint",
+        "fingerprint",
+    )
+    _ensure_index(
+        "alert_events",
+        "idx_alert_events_dedup",
+        "dedup_key",
+    )
+    _ensure_index(
+        "alert_events",
+        "idx_alert_events_incident",
+        "incident_id",
+    )
+    _ensure_index(
+        "alert_events",
+        "idx_alert_events_received",
+        "received_at",
+    )
 
 
 def init_db_with_retry(

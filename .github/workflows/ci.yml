@@ -52,6 +52,49 @@ jobs:
       - name: Render Kubernetes manifests
         run: kubectl kustomize deploy/k8s > /tmp/sre-oncall-k8s.yaml
 
+  integration:
+    name: Live data-source integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Start Prometheus and Elasticsearch
+        run: |
+          docker compose up -d elasticsearch
+          docker compose run --rm elk-seed
+          docker compose up -d --no-deps demo-exporter prometheus
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:9090/-/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Run integration tests
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+          PROMETHEUS_URL: http://localhost:9090
+          ELK_URL: http://localhost:9201
+        run: python -m pytest tests/test_live_integration.py -q
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
+
   container:
     name: Container build
     runs-on: ubuntu-latest

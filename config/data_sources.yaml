@@ -1,0 +1,211 @@
+version: 1
+
+# sample keeps the original JSON fixtures. Set DATA_SOURCE_MODE=live in
+# production so missing context or data-source failures are never replaced
+# with simulated evidence.
+mode: sample
+
+required_labels:
+  - service
+  - environment
+  - metric
+
+datasources:
+  prometheus:
+    default:
+      url: "${PROMETHEUS_URL:-http://localhost:9090}"
+      timeout_seconds: 8
+      connect_timeout_seconds: 5
+      max_retries: 1
+      verify_tls: true
+      ca_cert_path: "${PROMETHEUS_CA_CERT_PATH:-}"
+      client_cert_path: "${PROMETHEUS_CLIENT_CERT_PATH:-}"
+      client_key_path: "${PROMETHEUS_CLIENT_KEY_PATH:-}"
+      username: "${PROMETHEUS_USERNAME:-}"
+      password: "${PROMETHEUS_PASSWORD:-}"
+      token: "${PROMETHEUS_TOKEN:-}"
+      tenant_id: "${PROMETHEUS_TENANT_ID:-}"
+      circuit_failure_threshold: 3
+      circuit_recovery_seconds: 30
+
+  elasticsearch:
+    default:
+      url: "${ELK_URL:-http://localhost:9201}"
+      timeout_seconds: 8
+      connect_timeout_seconds: 5
+      max_retries: 1
+      verify_tls: true
+      ca_cert_path: "${ELK_CA_CERT_PATH:-}"
+      client_cert_path: "${ELK_CLIENT_CERT_PATH:-}"
+      client_key_path: "${ELK_CLIENT_KEY_PATH:-}"
+      username: "${ELK_USERNAME:-}"
+      password: "${ELK_PASSWORD:-}"
+      api_key: "${ELK_API_KEY:-}"
+      tenant_id: "${ELK_TENANT_ID:-}"
+      circuit_failure_threshold: 3
+      circuit_recovery_seconds: 30
+
+elasticsearch:
+  index: "sre-logs-*"
+  fields:
+    timestamp: "@timestamp"
+    service: "service.name"
+    environment: "environment"
+    cluster: "cluster"
+    namespace: "kubernetes.namespace"
+    pod: "kubernetes.pod.name"
+    container: "kubernetes.container.name"
+    level: "log.level"
+    message: "message"
+    trace_id: "trace.id"
+    host: "host.name"
+    exception: "error.stack_trace"
+
+services:
+  checkout-service:
+    environment: "${DEFAULT_ENVIRONMENT:-development}"
+    cluster: "${DEFAULT_CLUSTER:-local}"
+    namespace: checkout
+    prometheus: default
+    elasticsearch: default
+  auth-service:
+    environment: "${DEFAULT_ENVIRONMENT:-development}"
+    cluster: "${DEFAULT_CLUSTER:-local}"
+    namespace: auth
+    prometheus: default
+    elasticsearch: default
+  payment-service:
+    environment: "${DEFAULT_ENVIRONMENT:-development}"
+    cluster: "${DEFAULT_CLUSTER:-local}"
+    namespace: payment
+    prometheus: default
+    elasticsearch: default
+  sre-oncall-agent:
+    environment: "${DEFAULT_ENVIRONMENT:-development}"
+    cluster: "${DEFAULT_CLUSTER:-local}"
+    namespace: sre
+    prometheus: default
+    elasticsearch: default
+
+metrics:
+  http_request_duration_p99:
+    query: 'http_request_duration_p99{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  db_pool_active_connections:
+    query: 'db_pool_active_connections{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  db_query_duration_p99_ms:
+    query: 'db_query_duration_p99_ms{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  request_queue_depth:
+    query: 'request_queue_depth{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  pod_memory_usage_percent:
+    query: 'pod_memory_usage_percent{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 3600
+    post_alert_seconds: 300
+    step_seconds: 60
+  session_cache_entries:
+    query: 'session_cache_entries{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 3600
+    post_alert_seconds: 300
+    step_seconds: 60
+  payment_success_rate:
+    query: 'payment_success_rate{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 3600
+    post_alert_seconds: 300
+    step_seconds: 60
+  stripe_api_error_rate:
+    query: 'stripe_api_error_rate{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 3600
+    post_alert_seconds: 300
+    step_seconds: 60
+  failed_payments_count:
+    query: 'failed_payments_count{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 3600
+    post_alert_seconds: 300
+    step_seconds: 60
+  up:
+    query: 'up{job="sre-oncall-agent",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 900
+    post_alert_seconds: 180
+    step_seconds: 15
+  sre_http_requests_total:
+    query: 'sum by (status) (rate(sre_http_requests_total{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m]))'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  sre_http_request_duration_seconds:
+    query: 'histogram_quantile(0.95, sum by (le) (rate(sre_http_request_duration_seconds_bucket{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m])))'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  sre_investigations_total:
+    query: 'increase(sre_investigations_total{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m])'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+
+alerts:
+  HighLatency:
+    metric: http_request_duration_p99
+    metric_query: 'http_request_duration_p99{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    metric_lookback_seconds: 1800
+    metric_post_alert_seconds: 300
+    metric_step_seconds: 30
+    log_text: 'timeout OR ERROR OR exception'
+    log_level: ERROR
+    log_lookback_seconds: 900
+    log_post_alert_seconds: 120
+  DBConnectionPoolSaturation:
+    metric: db_pool_active_connections
+    metric_query: 'db_pool_active_connections{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    log_text: 'pool exhausted OR timeout OR too many connections'
+    log_level: ERROR
+  PodMemoryHigh:
+    metric: pod_memory_usage_percent
+    metric_query: 'pod_memory_usage_percent{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    metric_lookback_seconds: 3600
+    metric_step_seconds: 60
+    log_text: 'OOM OR OutOfMemory OR memory'
+    log_level: ERROR
+    log_lookback_seconds: 1800
+  PaymentSuccessRateLow:
+    metric: payment_success_rate
+    metric_query: 'payment_success_rate{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    metric_lookback_seconds: 3600
+    metric_step_seconds: 60
+    log_text: '429 OR rate limit OR payment FAILED'
+    log_level: ERROR
+    log_lookback_seconds: 1800
+  SreOnCallAgentDown:
+    metric: up
+    metric_query: 'up{job="sre-oncall-agent",environment="{{environment}}",cluster="{{cluster}}"}'
+    metric_lookback_seconds: 900
+    metric_post_alert_seconds: 180
+    metric_step_seconds: 15
+    log_text: 'ERROR OR unavailable OR timeout'
+    log_level: ERROR
+  SreOnCallAgentHigh5xxRate:
+    metric: sre_http_requests_total
+    metric_query: 'sum by (status) (rate(sre_http_requests_total{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m]))'
+    log_text: '5xx OR ERROR OR exception'
+    log_level: ERROR
+  SreOnCallAgentHighLatency:
+    metric: sre_http_request_duration_seconds
+    metric_query: 'histogram_quantile(0.95, sum by (le) (rate(sre_http_request_duration_seconds_bucket{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m])))'
+    log_text: 'timeout OR slow OR ERROR'
+    log_level: ERROR
+  SreInvestigationFailures:
+    metric: sre_investigations_total
+    metric_query: 'increase(sre_investigations_total{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m])'
+    log_text: 'investigation failed OR exception OR ERROR'
+    log_level: ERROR

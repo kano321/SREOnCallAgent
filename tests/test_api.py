@@ -132,6 +132,29 @@ def test_reports_are_paginated_and_scoped_to_user(
     assert calls[1][1][-2:] == (1, 1)
 
 
+def test_reports_can_filter_personal_and_system_sources(
+    authenticated_client,
+    monkeypatch,
+):
+    calls = []
+
+    def query(sql, args=()):
+        calls.append((sql, args))
+        return [{"total": 0}] if "COUNT(*)" in sql else []
+
+    monkeypatch.setattr(main.db, "query", query)
+
+    mine = authenticated_client.get("/incidents/reports?source=mine")
+    system = authenticated_client.get("/incidents/reports?source=system")
+
+    assert mine.status_code == 200
+    assert system.status_code == 200
+    assert "owner_username = %s" in calls[0][0]
+    assert calls[0][1] == ("test-user",)
+    assert "owner_username = 'system'" in calls[2][0]
+    assert calls[2][1] == ()
+
+
 def test_delete_all_reports_only_deletes_current_user(
     authenticated_client, monkeypatch
 ):
@@ -149,6 +172,49 @@ def test_delete_all_reports_only_deletes_current_user(
     assert response.status_code == 200
     assert captured["args"] == ("test-user",)
     assert "owner_username" in captured["sql"]
+
+
+def test_batch_delete_reports_allows_personal_and_system_reports(
+    authenticated_client,
+    monkeypatch,
+):
+    captured = {}
+
+    def execute(sql, args):
+        captured["sql"] = sql
+        captured["args"] = args
+        return 2
+
+    monkeypatch.setattr(main.db, "execute", execute)
+
+    response = authenticated_client.post(
+        "/incidents/reports/batch-delete",
+        json={"ids": [9, 4, 9]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "requested": 2,
+        "deleted": 2,
+    }
+    assert "id IN (%s, %s)" in captured["sql"]
+    assert "(owner_username = %s OR owner_username = 'system')" in captured["sql"]
+    assert captured["args"] == (9, 4, "test-user")
+
+
+def test_batch_delete_rejects_empty_or_invalid_ids(authenticated_client):
+    empty = authenticated_client.post(
+        "/incidents/reports/batch-delete",
+        json={"ids": []},
+    )
+    invalid = authenticated_client.post(
+        "/incidents/reports/batch-delete",
+        json={"ids": [1, -2]},
+    )
+
+    assert empty.status_code == 422
+    assert invalid.status_code == 422
 
 
 def test_session_report_store_is_scoped_by_user(authenticated_client):
@@ -200,3 +266,67 @@ def test_historical_report_read_is_scoped_by_owner(
     assert response.status_code == 200
     assert captured["args"] == (7, "test-user")
     assert "owner_username" in captured["sql"]
+
+
+def test_historical_report_download_returns_markdown_file(
+    authenticated_client,
+    monkeypatch,
+):
+    captured = {}
+
+    def query(sql, args):
+        captured["sql"] = sql
+        captured["args"] = args
+        return [
+            {
+                "id": 7,
+                "incident_id": "db_pool_exhaustion",
+                "service": "checkout-service",
+                "severity": "P1",
+                "owner_username": "test-user",
+                "created_at": "2026-10-29 10:00:00",
+                "payload": '{"report":"# Visible report\\n\\nDetails"}',
+            }
+        ]
+
+    monkeypatch.setattr(main.db, "query", query)
+
+    response = authenticated_client.get("/incidents/reports/7/download")
+
+    assert response.status_code == 200
+    assert response.text == "# Visible report\n\nDetails"
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert (
+        'filename="sre-report-db_pool_exhaustion-20261029100000.md"'
+        in response.headers["content-disposition"]
+    )
+    assert response.headers["cache-control"] == "no-store"
+    assert captured["args"] == (7, "test-user")
+
+
+def test_historical_report_download_is_user_scoped(
+    authenticated_client,
+    monkeypatch,
+):
+    monkeypatch.setattr(main.db, "query", lambda _sql, _args: [])
+
+    response = authenticated_client.get("/incidents/reports/999/download")
+
+    assert response.status_code == 404
+
+
+def test_single_delete_allows_system_reports(authenticated_client, monkeypatch):
+    captured = {}
+
+    def execute(sql, args):
+        captured["sql"] = sql
+        captured["args"] = args
+        return 1
+
+    monkeypatch.setattr(main.db, "execute", execute)
+
+    response = authenticated_client.delete("/incidents/reports/8")
+
+    assert response.status_code == 200
+    assert "(owner_username = %s OR owner_username = 'system')" in captured["sql"]
+    assert captured["args"] == (8, "test-user")

@@ -16,6 +16,11 @@ const state = {
   reportOffset: 0,
   reportTotal: 0,
   reportKeyword: "",
+  reportSource: "all",
+  reportMeta: new Map(),
+  selectedReports: new Set(),
+  loadedReportIds: new Set(),
+  activeRunId: null,
 };
 
 const REPORT_PAGE_SIZE = 20;
@@ -145,26 +150,66 @@ function renderMarkdown(md) {
 
 /* ---------------- 调查卡片 ---------------- */
 
-function createRunCard(incidentId, ref) {
+function createRunCard(incidentId, ref, title = incidentId) {
   const runId = state.nextRunId++;
   const card = document.createElement("div");
   card.className = "run-card";
   card.id = "run-" + runId;
   card.innerHTML =
     `<div class="run-header">` +
-    `<span class="run-title">${esc(incidentId)}</span>` +
+    `<span class="run-title">${esc(title)}</span>` +
     `<span class="run-status running">⏳ 调查中…</span>` +
-    `<button class="run-minimize" title="最小化">—</button>` +
+    `<button class="run-download" title="下载 Markdown 报告" disabled>下载</button>` +
     `<button class="run-close" title="关闭">×</button>` +
     `</div>` +
     `<div class="run-progress"><div class="run-progress-bar"></div><span class="run-progress-text">0%</span></div>` +
     `<div class="run-console"></div>` +
-    `<details class="run-report"><summary>📄 复盘报告</summary><div class="report-content"></div></details>`;
+    `<div class="run-report">` +
+    `<button class="run-report-toggle" type="button" aria-expanded="false">` +
+    `<span class="run-report-arrow">▸</span> 复盘报告</button>` +
+    `<div class="report-content"></div>` +
+    `</div>`;
+
+  const tab = document.createElement("div");
+  tab.className = "workspace-tab";
+  tab.setAttribute("role", "tab");
+  tab.setAttribute("aria-selected", "false");
+  tab.dataset.runId = String(runId);
+  tab.innerHTML =
+    `<button class="workspace-tab-select" type="button" role="tab">` +
+    `<span class="workspace-tab-dot running"></span>` +
+    `<span class="workspace-tab-title">${esc(title)}</span>` +
+    `</button>` +
+    `<button class="workspace-tab-close" type="button" title="关闭标签页">×</button>`;
+
+  tab.querySelector(".workspace-tab-select").onclick = () => activateRun(runId);
+  tab.querySelector(".workspace-tab-close").onclick = () => closeRun(runId);
   card.querySelector(".run-close").onclick = () => closeRun(runId);
-  card.querySelector(".run-minimize").onclick = () => card.classList.toggle("collapsed");
-  state.runs.set(runId, { es: null, incidentId, card, pct: 0, ref });
+  card.querySelector(".run-download").onclick = () => downloadRunReport(runId);
+  card.querySelector(".run-report-toggle").onclick = () => {
+    const panel = card.querySelector(".run-report");
+    panel.classList.toggle("open");
+    card.querySelector(".run-report-toggle").setAttribute(
+      "aria-expanded",
+      panel.classList.contains("open") ? "true" : "false",
+    );
+  };
+  state.runs.set(runId, {
+    es: null,
+    incidentId,
+    card,
+    tab,
+    pct: 0,
+    ref,
+    title,
+    statusClass: "running",
+    reportMarkdown: "",
+  });
+  $("#workspaceTabs").appendChild(tab);
   $("#runs").appendChild(card);
+  $("#workspaceTabs").classList.add("has-tabs");
   $("#emptyHint").style.display = "none";
+  activateRun(runId);
   return { runId, card };
 }
 
@@ -178,11 +223,27 @@ function findRunByRef(ref) {
 function focusCard(runId) {
   const run = state.runs.get(runId);
   if (!run) return;
-  run.card.scrollIntoView({ behavior: "smooth", block: "start" });
+  activateRun(runId);
   const report = run.card.querySelector(".run-report");
-  if (report) report.open = true;
+  if (report) {
+    report.classList.add("open");
+    report.querySelector(".run-report-toggle").setAttribute("aria-expanded", "true");
+  }
   run.card.classList.add("flash");
   setTimeout(() => run.card.classList.remove("flash"), 1600);
+}
+
+function activateRun(runId) {
+  const run = state.runs.get(runId);
+  if (!run) return;
+  state.activeRunId = runId;
+  for (const [id, item] of state.runs) {
+    const active = id === runId;
+    item.card.classList.toggle("is-active", active);
+    item.tab.classList.toggle("active", active);
+    item.tab.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  run.tab.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
 }
 
 function updateProgress(runId, pct) {
@@ -197,10 +258,23 @@ function closeRun(runId) {
   const run = state.runs.get(runId);
   if (!run) return;
   if (run.es) { run.es.close(); }
-  state.runningByIncident.delete(run.incidentId);
-  state.runs.delete(runId);
+  if (run.ref && run.ref.startsWith("live-")) {
+    state.runningByIncident.delete(run.incidentId);
+  }
+  const runIds = [...state.runs.keys()];
+  const closingIndex = runIds.indexOf(runId);
+  const wasActive = state.activeRunId === runId;
+  run.tab.remove();
   run.card.remove();
+  state.runs.delete(runId);
+  if (wasActive) {
+    const remaining = [...state.runs.keys()];
+    const nextId = remaining[Math.min(closingIndex, remaining.length - 1)];
+    if (nextId !== undefined) activateRun(nextId);
+  }
   if (state.runs.size === 0) {
+    state.activeRunId = null;
+    $("#workspaceTabs").classList.remove("has-tabs");
     $("#emptyHint").style.display = "";
   }
 }
@@ -208,9 +282,66 @@ function closeRun(runId) {
 function setRunStatus(runId, cls, text) {
   const run = state.runs.get(runId);
   if (!run) return;
+  run.statusClass = cls;
   const badge = run.card.querySelector(".run-status");
   badge.className = "run-status " + cls;
   badge.textContent = text;
+  const dot = run.tab.querySelector(".workspace-tab-dot");
+  dot.className = "workspace-tab-dot " + cls;
+  dot.title = text;
+}
+
+function setRunReport(runId, markdown) {
+  const run = state.runs.get(runId);
+  if (!run) return;
+  run.reportMarkdown = String(markdown || "");
+  run.card.querySelector(".run-report").classList.add("has-report");
+  run.card.querySelector(".run-report .report-content").innerHTML =
+    renderMarkdown(run.reportMarkdown);
+  run.card.querySelector(".run-download").disabled = !run.reportMarkdown.trim();
+}
+
+function safeFilenamePart(value) {
+  return String(value || "report")
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "report";
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadRunReport(runId) {
+  const run = state.runs.get(runId);
+  if (!run || !run.reportMarkdown.trim()) return;
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "");
+  const filename = `sre-report-${safeFilenamePart(run.incidentId)}-${stamp}.md`;
+  triggerDownload(
+    new Blob([run.reportMarkdown], { type: "text/markdown;charset=utf-8" }),
+    filename,
+  );
+}
+
+async function downloadHistoricalReport(reportId, incidentId) {
+  const res = await authFetch(`/incidents/reports/${reportId}/download`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert(data.detail || `报告下载失败 (${res.status})`);
+    return;
+  }
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const matched = /filename="([^"]+)"/i.exec(disposition);
+  const filename = matched
+    ? matched[1]
+    : `sre-report-${safeFilenamePart(incidentId)}-${reportId}.md`;
+  triggerDownload(await res.blob(), filename);
 }
 
 /* ---------------- SSE 事件处理 ---------------- */
@@ -275,7 +406,7 @@ function handleEvent(runId, ev) {
     case "report":
       updateProgress(runId, 100);
       logLine(consoleEl, "note", "📄 复盘报告已生成，展开下方「复盘报告」查看");
-      run.card.querySelector(".run-report .report-content").innerHTML = renderMarkdown(ev.report);
+      setRunReport(runId, ev.report);
       break;
 
     case "error":
@@ -370,12 +501,16 @@ async function loadReports(keyword = "", append = false) {
   if (!append) {
     state.reportOffset = 0;
     state.reportKeyword = normalizedKeyword;
+    state.selectedReports.clear();
+    state.loadedReportIds.clear();
+    state.reportMeta.clear();
   }
   const params = new URLSearchParams({
     limit: String(REPORT_PAGE_SIZE),
     offset: String(state.reportOffset),
   });
   if (state.reportKeyword) params.set("keyword", state.reportKeyword);
+  params.set("source", state.reportSource);
   const res = await authFetch("/incidents/reports?" + params.toString());
   if (!res.ok) return;
   const data = await res.json();
@@ -389,31 +524,58 @@ async function loadReports(keyword = "", append = false) {
       ul.appendChild(li);
     }
     $("#loadMoreReports").style.display = "none";
+    syncReportSelectionControls();
     return;
   }
   data.reports.forEach((r) => {
     const li = document.createElement("li");
     li.className = "report-item";
+    state.loadedReportIds.add(r.id);
+    state.reportMeta.set(r.id, r.owner_username);
     const ownerLabel = r.owner_username === "system"
       ? '<span class="report-owner">系统</span> '
       : "";
     li.innerHTML =
-      `<span class="sev ${esc(r.severity)}">${esc(r.severity)}</span> ` +
-      `${ownerLabel}${esc(r.incident_id)} · ${esc(r.service)}` +
-      `<small>${esc(r.created_at)}</small>` +
-      (r.owner_username === "system"
-        ? ""
-        : `<button class="report-del" title="删除该报告">🗑</button>`);
-    li.onclick = () => loadReport(r.id);
+      `<label class="report-check" title="选择报告"><input type="checkbox" data-report-id="${r.id}"></label>` +
+      `<div class="report-main">` +
+      `<div class="report-name"><span class="sev ${esc(r.severity)}">${esc(r.severity)}</span> ` +
+      `${ownerLabel}${esc(r.incident_id)} · ${esc(r.service)}</div>` +
+      `<small>${esc(r.created_at)}</small></div>` +
+      `<div class="report-actions">` +
+      `<button class="report-action report-download" title="下载 Markdown 报告">↓</button>` +
+      `<button class="report-action report-del" title="删除该报告">🗑</button>` +
+      `</div>`;
+    li.querySelector(".report-main").onclick = () => loadReport(r.id);
+    const checkbox = li.querySelector(".report-check input");
+    if (checkbox) {
+      checkbox.checked = state.selectedReports.has(r.id);
+      checkbox.onclick = (e) => e.stopPropagation();
+      checkbox.onchange = () => {
+        if (checkbox.checked) state.selectedReports.add(r.id);
+        else state.selectedReports.delete(r.id);
+        syncReportSelectionControls();
+      };
+    }
+    const downloadButton = li.querySelector(".report-download");
+    downloadButton.onclick = (e) => {
+      e.stopPropagation();
+      downloadHistoricalReport(r.id, r.incident_id);
+    };
     const deleteButton = li.querySelector(".report-del");
     if (deleteButton) {
       deleteButton.onclick = async (e) => {
         e.stopPropagation();
-        if (!confirm(`确定删除报告「${r.incident_id} · ${r.created_at}」？删除后不可恢复。`)) {
+        const sharedWarning = r.owner_username === "system"
+          ? "\n这是系统共享报告，删除后所有用户都不可见。"
+          : "";
+        if (!confirm(
+          `确定删除报告「${r.incident_id} · ${r.created_at}」？${sharedWarning}\n删除后不可恢复。`
+        )) {
           return;
         }
         const del = await authFetch(`/incidents/reports/${r.id}`, { method: "DELETE" });
         if (!del.ok) return;
+        state.selectedReports.delete(r.id);
         const openRunId = findRunByRef("hist-" + r.id);
         if (openRunId !== null) closeRun(openRunId);
         loadReports(state.reportKeyword, false);
@@ -426,6 +588,51 @@ async function loadReports(keyword = "", append = false) {
   const loadMore = $("#loadMoreReports");
   loadMore.style.display = data.pagination.has_more ? "" : "none";
   loadMore.textContent = `加载更多（${state.reportOffset}/${state.reportTotal}）`;
+  syncReportSelectionControls();
+}
+
+function syncReportSelectionControls() {
+  const loadedIds = [...state.loadedReportIds];
+  const selectedVisible = loadedIds.filter((id) => state.selectedReports.has(id));
+  const selectedSystemCount = [...state.selectedReports].filter(
+    (id) => state.reportMeta.get(id) === "system",
+  ).length;
+  const selectAll = $("#selectAllReports");
+  selectAll.disabled = loadedIds.length === 0;
+  selectAll.checked = loadedIds.length > 0 && selectedVisible.length === loadedIds.length;
+  selectAll.indeterminate = selectedVisible.length > 0 && selectedVisible.length < loadedIds.length;
+  $("#selectedReportCount").textContent = selectedSystemCount > 0
+    ? `已选 ${state.selectedReports.size} · 系统 ${selectedSystemCount}`
+    : `已选 ${state.selectedReports.size}`;
+  $("#batchDeleteReportsBtn").disabled = state.selectedReports.size === 0;
+}
+
+async function deleteSelectedReports() {
+  const ids = [...state.selectedReports];
+  if (ids.length === 0) return;
+  const selectedSystemCount = ids.filter(
+    (id) => state.reportMeta.get(id) === "system",
+  ).length;
+  const sharedWarning = selectedSystemCount > 0
+    ? `\n其中 ${selectedSystemCount} 份为系统共享报告，删除后所有用户都不可见。`
+    : "";
+  if (!confirm(`确定删除选中的 ${ids.length} 份报告？${sharedWarning}\n删除后不可恢复。`)) return;
+
+  const res = await authFetch("/incidents/reports/batch-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert(data.detail || `批量删除失败 (${res.status})`);
+    return;
+  }
+  ids.forEach((id) => {
+    const openRunId = findRunByRef("hist-" + id);
+    if (openRunId !== null) closeRun(openRunId);
+  });
+  loadReports(state.reportKeyword, false);
 }
 
 /* 搜索：输入防抖 300ms 后按关键词重新加载（也可点「搜索」按钮立即触发） */
@@ -441,9 +648,27 @@ $("#searchBtn").onclick = () => {
   loadReports($("#reportSearch").value.trim(), false);
 };
 
+$("#reportSourceFilter").onchange = (e) => {
+  state.reportSource = e.target.value;
+  loadReports($("#reportSearch").value.trim(), false);
+};
+
 $("#loadMoreReports").onclick = () => {
   loadReports(state.reportKeyword, true);
 };
+
+$("#selectAllReports").onchange = (e) => {
+  state.loadedReportIds.forEach((id) => {
+    if (e.target.checked) state.selectedReports.add(id);
+    else state.selectedReports.delete(id);
+  });
+  document.querySelectorAll(".report-check input").forEach((checkbox) => {
+    checkbox.checked = e.target.checked;
+  });
+  syncReportSelectionControls();
+};
+
+$("#batchDeleteReportsBtn").onclick = deleteSelectedReports;
 
 /* 清空当前用户的历史报告（永久删除，二次确认） */
 $("#clearReportsBtn").onclick = async () => {
@@ -453,8 +678,16 @@ $("#clearReportsBtn").onclick = async () => {
   // 关闭所有已打开的历史报告卡片
   [...state.runs.keys()].forEach((runId) => {
     const run = state.runs.get(runId);
-    if (run && run.ref && run.ref.startsWith("hist-")) closeRun(runId);
+    if (
+      run
+      && run.ref
+      && run.ref.startsWith("hist-")
+      && run.ownerUsername !== "system"
+    ) {
+      closeRun(runId);
+    }
   });
+  state.selectedReports.clear();
   loadReports(state.reportKeyword, false);
 };
 
@@ -469,13 +702,20 @@ async function loadReport(id) {
   const res = await authFetch(`/incidents/reports/${id}`);
   if (!res.ok) return;
   const data = await res.json();
-  const { runId, card } = createRunCard(data.payload.incident_id, "hist-" + id);
-  card.querySelector(".run-header .run-title").textContent =
-    `${data.payload.incident_id}（历史 #${id}）`;
+  const owner = data.owner_username === "system" ? "系统" : "我的";
+  const title = `${owner} #${id} · ${data.payload.incident_id}`;
+  const { runId, card } = createRunCard(
+    data.payload.incident_id,
+    "hist-" + id,
+    title,
+  );
+  state.runs.get(runId).ownerUsername = data.owner_username;
   setRunStatus(runId, "done", "📄 历史报告");
   card.querySelector(".run-console").style.display = "none";
-  card.querySelector(".run-report .report-content").innerHTML = renderMarkdown(data.payload.report);
-  card.querySelector(".run-report").open = true;
+  card.querySelector(".run-progress").style.display = "none";
+  setRunReport(runId, data.payload.report);
+  card.querySelector(".run-report").classList.add("open");
+  card.querySelector(".run-report-toggle").setAttribute("aria-expanded", "true");
 }
 
 /* ---------------- 健康探测 ---------------- */

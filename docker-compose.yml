@@ -51,11 +51,25 @@ services:
       WEBHOOK_DEDUP_SECONDS: ${WEBHOOK_DEDUP_SECONDS:-600}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       ALLOW_LEGACY_QUERY_TOKEN: ${ALLOW_LEGACY_QUERY_TOKEN:-false}
+      DATA_SOURCE_MODE: ${DATA_SOURCE_MODE:-sample}
+      DATA_SOURCE_CONFIG: /app/config/data_sources.yaml
+      DEFAULT_ENVIRONMENT: ${DEFAULT_ENVIRONMENT:-development}
+      DEFAULT_CLUSTER: ${DEFAULT_CLUSTER:-local}
+      PROMETHEUS_URL: http://prometheus:9090
+      ELK_URL: http://elasticsearch:9200
+      ELK_INDEX: ${ELK_INDEX:-sre-logs-*}
+      ALLOW_RAW_PROMQL: ${ALLOW_RAW_PROMQL:-false}
+      LOG_QUERY_MAX_RESULTS: ${LOG_QUERY_MAX_RESULTS:-100}
+      LOG_QUERY_MAX_CHARACTERS: ${LOG_QUERY_MAX_CHARACTERS:-12000}
     ports:
       - "8000:8000"
     depends_on:
       mysql:
         condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      elk-seed:
+        condition: service_completed_successfully
     healthcheck:
       test:
         [
@@ -157,6 +171,52 @@ services:
       retries: 5
       start_period: 10s
 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
+    ports:
+      - "9201:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null",
+        ]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+      start_period: 30s
+
+  elk-seed:
+    image: python:3.12-alpine
+    restart: "no"
+    environment:
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+    volumes:
+      - ./docker/elasticsearch:/seed:ro
+    command: ["python", "/seed/seed.py"]
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      XPACK_SECURITY_ENABLED: "false"
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
   grafana:
     image: grafana/grafana:11.6.0
     restart: unless-stopped
@@ -177,6 +237,7 @@ services:
         condition: service_healthy
 
 volumes:
+  elasticsearch-data:
   grafana-data:
   mysql-data:
   prometheus-data:

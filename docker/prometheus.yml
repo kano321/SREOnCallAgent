@@ -17,8 +17,15 @@ scrape_configs:
     static_configs:
       - targets:
           - app:8000
+        labels:
+          service: sre-oncall-agent
+          environment: development
+          cluster: local
 
   - job_name: demo-exporter
     static_configs:
       - targets:
           - demo-exporter:8001
+        labels:
+          environment: development
+          cluster: local

@@ -66,6 +66,7 @@ def test_pipeline_orchestrates_three_agents(monkeypatch):
     assert result["report"] == "# Report"
     assert result["plan"] == plan
     assert [e["type"] for e in events].count("stage") == 6
+    assert all(e["trace_id"] == result["trace_id"] for e in events)
 
 
 def test_log_search_finds_matching_entries():

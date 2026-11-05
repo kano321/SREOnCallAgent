@@ -7,6 +7,9 @@ groups:
         labels:
           severity: P1
           service: sre-oncall-agent
+          environment: development
+          cluster: local
+          metric: up
         annotations:
           summary: "SRE On-Call Agent is unavailable"
           description: "Prometheus cannot scrape the application metrics endpoint."
@@ -25,6 +28,9 @@ groups:
         labels:
           severity: P1
           service: sre-oncall-agent
+          environment: development
+          cluster: local
+          metric: sre_http_requests_total
         annotations:
           summary: "SRE On-Call Agent 5xx rate is elevated"
           description: "More than 5 percent of application requests are failing with 5xx responses."
@@ -44,6 +50,9 @@ groups:
         labels:
           severity: P2
           service: sre-oncall-agent
+          environment: development
+          cluster: local
+          metric: sre_http_request_duration_seconds
         annotations:
           summary: "SRE On-Call Agent P95 latency is high"
           description: "The application P95 HTTP latency has exceeded one second."
@@ -57,6 +66,9 @@ groups:
         labels:
           severity: P2
           service: sre-oncall-agent
+          environment: development
+          cluster: local
+          metric: sre_investigations_total
         annotations:
           summary: "Incident investigations are failing"
           description: "At least one investigation failed during the last five minutes."
@@ -70,6 +82,9 @@ groups:
         labels:
           severity: P1
           service: checkout-service
+          environment: development
+          cluster: local
+          metric: db_pool_active_connections
         annotations:
           summary: "DB connection pool saturation"
           description: "checkout-service database pool usage is above 8 connections."
@@ -83,6 +98,9 @@ groups:
         labels:
           severity: P1
           service: auth-service
+          environment: development
+          cluster: local
+          metric: pod_memory_usage_percent
         annotations:
           summary: "Pod memory usage is high"
           description: "auth-service memory usage is above 85 percent and may OOM."
@@ -96,6 +114,9 @@ groups:
         labels:
           severity: P2
           service: payment-service
+          environment: development
+          cluster: local
+          metric: payment_success_rate
         annotations:
           summary: "Payment success rate is below SLO"
           description: "payment-service success rate is below 95 percent."

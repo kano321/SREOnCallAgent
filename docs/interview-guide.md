@@ -56,7 +56,7 @@ kubectl -n sre-oncall rollout status deployment/sre-oncall-agent
 - 去重和 SSE 分发状态在进程内，所以 Kubernetes 只运行一个应用副本。
 - 下一步会使用 Redis 迁移共享状态。
 - MySQL StatefulSet 是演示配置，不是生产级高可用数据库。
-- 当前故障日志和指标来自样例，真实环境需要接入 Loki 和 Kubernetes 指标。
+- `sample` 模式使用故障样例；`live` 模式已接入 Prometheus 和 Elasticsearch，下一步是补充 Kubernetes 指标和日志采集规则。
 
 ## 高频面试问题
 
@@ -82,7 +82,7 @@ EventSource 不能设置自定义请求头，因此前端会先用 Bearer Token 
 
 ### 测试如何避免真实调用大模型？
 
-测试会 Mock 大模型和 Agent 类，覆盖 Cookie 与 Token 哈希迁移、报告隔离和分页、告警转换、去重、连接池、LLM 重试、工具调用和流水线编排。测试不需要真实 MySQL、LLM 或外网。
+默认测试会 Mock 大模型和 Agent 类，覆盖 Cookie 与 Token 哈希迁移、报告隔离和分页、告警转换、去重、连接池、LLM 重试、工具调用和流水线编排。真实 Prometheus/Elasticsearch 适配器和 live 流水线另有集成测试，默认测试不需要真实 MySQL、LLM 或外网。
 
 ### 如何把项目扩展到多副本？
 
@@ -98,7 +98,7 @@ EventSource 不能设置自定义请求头，因此前端会先用 Bearer Token 
 
 ### 下一步最值得做什么？
 
-最优先的是 Redis 共享状态，让系统具备多副本运行条件。其次是接入 Loki 和真实 Kubernetes 指标，最后补充审计日志、API 限流和安全的 Runbook 自动执行。
+最优先的是 Redis 共享状态，让系统具备多副本运行条件。其次是补充 Kubernetes 指标、日志采集规则和独立工作队列，最后完善审计日志、API 限流和安全的 Runbook 自动执行。
 
 ## 简历描述建议
 
@@ -107,6 +107,7 @@ EventSource 不能设置自定义请求头，因此前端会先用 Bearer Token 
 - 构建容器化 AI SRE 调查平台，实现三阶段 Agent 编排、SSE 实时推送和 MySQL 报告持久化。
 - 增加 Prometheus 业务指标、4 条应用告警和 7 面板 Grafana 监控台。
 - 使用 Kustomize 部署三节点 Kind 集群，配置探针、资源限制、MySQL PVC、非 root 和只读根文件系统。
-- 增加 53 个 pytest 测试，覆盖率约 77%，并通过 GitHub Actions 检查测试、Compose、Kubernetes 清单和镜像构建。
+- 增加 85 个默认测试、3 个真实数据源集成测试，覆盖率 82.48%，并通过 GitHub Actions 检查测试、Compose、Kubernetes 清单和镜像构建。
+- 接入 Prometheus `query_range` 和 Elasticsearch `_search`，通过版本化映射、告警落库、trace ID、超时/重试/熔断、日志脱敏和结构化 Evidence 完成真实数据源调查。
 
 在 Redis 和 MySQL 高可用完成之前，不要写“支持生产级多副本”或“生产级高可用”。

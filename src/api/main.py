@@ -16,6 +16,8 @@ Endpoints:
   GET  /incidents/{id}/report           — retrieve a report generated this session
   GET  /incidents/reports               — list historical reports (MySQL)
   GET  /incidents/reports/{rid}         — retrieve a historical report by run id
+  GET  /incidents/reports/{rid}/download — download a report as Markdown
+  POST /incidents/reports/batch-delete   — delete selected owned reports
 """
 import asyncio
 import hashlib
@@ -27,6 +29,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Set, Tuple
@@ -35,7 +38,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from src.agents.pipeline import run_pipeline, list_incidents, load_incident
@@ -47,6 +50,17 @@ from src.api.auth import (
 from src.api import db
 from src.api import metrics
 from src.core.llm_client import HelloAgentsLLM
+from src.datasources.config import (
+    DataSourceConfigError,
+    load_data_source_settings,
+    validate_runtime_settings,
+)
+from src.datasources.context import (
+    IncidentContextError,
+    apply_context_to_incident,
+    parse_timestamp,
+    resolve_incident_context,
+)
 
 # 兜底：无论控制台/重定向使用何种编码（如 Windows GBK），
 # 强制 stdout/stderr 按 UTF-8 输出，避免 emoji/中文打印触发 UnicodeEncodeError。
@@ -64,6 +78,11 @@ async def lifespan(_app: FastAPI):
     """Initialize dependencies and keep the loop for worker-thread SSE events."""
     global _main_loop
     await asyncio.to_thread(db.init_db_with_retry)
+    try:
+        data_source_settings = load_data_source_settings()
+    except DataSourceConfigError as exc:
+        raise RuntimeError(str(exc)) from exc
+    validate_runtime_settings(APP_ENV, data_source_settings)
     removed_tokens = await asyncio.to_thread(cleanup_expired_tokens)
     if removed_tokens:
         logger.info("Removed %s expired authentication tokens", removed_tokens)
@@ -89,7 +108,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="SRE On-Call Agent",
     description="AI-powered incident triage and post-mortem generation",
-    version="1.2.0",
+    version="1.3.0",
     lifespan=lifespan,
 )
 
@@ -188,6 +207,18 @@ def _persist_report(
 
 class InvestigateRequest(BaseModel):
     incident_id: str
+
+
+class BatchDeleteReportsRequest(BaseModel):
+    ids: List[int] = Field(min_length=1, max_length=100)
+
+    @field_validator("ids")
+    @classmethod
+    def validate_ids(cls, ids: List[int]) -> List[int]:
+        unique_ids = list(dict.fromkeys(ids))
+        if any(report_id <= 0 for report_id in unique_ids):
+            raise ValueError("report ids must be positive integers")
+        return unique_ids
 
 
 # ---------------------------------------------------------------------------
@@ -370,15 +401,28 @@ def _alert_to_incident(
     annotations = {**common_annotations, **alert.annotations}
     fingerprint = _fingerprint_alert(alert, labels)
     alert_name = labels.get("alertname", "unknown_alert")
-    service = labels.get("service", "unknown")
+    service = labels.get("service") or None
     severity = labels.get("severity", "P2")
+    environment = (
+        labels.get("environment")
+        or labels.get("env")
+        or None
+    )
+    cluster = labels.get("cluster") or labels.get("cluster_name")
+    namespace = labels.get("namespace") or labels.get("kubernetes_namespace")
+    metric = labels.get("metric")
 
     return {
         "incident_id": f"alert-{fingerprint[:12]}",
         "service": service,
         "severity": severity,
+        "environment": environment,
+        "cluster": cluster,
+        "namespace": namespace,
+        "alertname": alert_name,
+        "trace_id": f"trace-{uuid.uuid4().hex[:16]}",
         "alert": {
-            "metric": labels.get("metric", alert_name),
+            "metric": metric,
             "value": annotations.get("value", labels.get("value", "N/A")),
             "threshold": annotations.get("threshold", labels.get("threshold", "N/A")),
             "unit": annotations.get("unit", labels.get("unit", "")),
@@ -397,9 +441,62 @@ def _alert_to_incident(
             "fingerprint": fingerprint,
             "status": alert.status,
             "generator_url": alert.generatorURL,
+            "starts_at": alert.startsAt,
             "ends_at": alert.endsAt,
         },
     }
+
+
+def _save_alert_event(
+    raw_payload: Dict[str, Any],
+    incident: Dict[str, Any],
+    dedup_key: str,
+    processing_status: str = "accepted",
+    error_message: Optional[str] = None,
+) -> None:
+    starts_at = incident.get("alert", {}).get("timestamp") or None
+    if starts_at:
+        parsed = parse_timestamp(starts_at)
+        starts_at = (
+            parsed.strftime("%Y-%m-%d %H:%M:%S")
+            if parsed is not None
+            else None
+        )
+
+    db.execute(
+        "INSERT INTO alert_events "
+        "(trace_id, fingerprint, dedup_key, incident_id, service, environment, "
+        "cluster, starts_at, received_at, payload, normalized, "
+        "processing_status, error_message) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            incident["trace_id"],
+            incident["alertmanager"]["fingerprint"],
+            dedup_key,
+            incident["incident_id"],
+            incident["service"],
+            incident["environment"],
+            incident.get("cluster"),
+            starts_at,
+            time.strftime("%Y-%m-%d %H:%M:%S"),
+            json.dumps(raw_payload, ensure_ascii=False),
+            json.dumps(incident, ensure_ascii=False),
+            processing_status,
+            error_message,
+        ),
+    )
+
+
+def _update_alert_event_status(
+    trace_id: str,
+    processing_status: str,
+    error_message: Optional[str] = None,
+) -> None:
+    db.execute(
+        "UPDATE alert_events SET processing_status = %s, error_message = %s "
+        "WHERE trace_id = %s",
+        (processing_status, error_message, trace_id),
+    )
 
 
 def _run_alert_investigation(incident: Dict[str, Any], fingerprint: str) -> None:
@@ -422,10 +519,18 @@ def _run_alert_investigation(incident: Dict[str, Any], fingerprint: str) -> None
         )
         _report_store[("system", incident_id)] = result
         _persist_report(result, "system", emit)
+        try:
+            _update_alert_event_status(incident["trace_id"], "completed")
+        except Exception:
+            logger.exception(
+                "Failed to mark alert event completed for %s",
+                incident["trace_id"],
+            )
 
         emit(
             {
                 "type": "alert_done",
+                "trace_id": incident["trace_id"],
                 "service": incident["service"],
                 "severity": incident["severity"],
                 "root_cause": result.get("findings", {}).get("root_cause", ""),
@@ -434,9 +539,21 @@ def _run_alert_investigation(incident: Dict[str, Any], fingerprint: str) -> None
         metrics.INVESTIGATIONS.labels("alertmanager", "success").inc()
     except Exception as exc:
         metrics.INVESTIGATIONS.labels("alertmanager", "error").inc()
+        try:
+            _update_alert_event_status(
+                incident["trace_id"],
+                "failed",
+                str(exc)[:2000],
+            )
+        except Exception:
+            logger.exception(
+                "Failed to update alert event status for %s",
+                incident["trace_id"],
+            )
         emit(
             {
                 "type": "alert_error",
+                "trace_id": incident["trace_id"],
                 "service": incident.get("service", "unknown"),
                 "severity": incident.get("severity", "unknown"),
                 "message": str(exc),
@@ -473,6 +590,7 @@ async def alert_webhook(payload: AlertmanagerPayload, request: Request):
     _prune_seen_alerts(now)
     started: List[Dict[str, str]] = []
     skipped: List[Dict[str, str]] = []
+    raw_payload = payload.model_dump(mode="json")
 
     for alert in payload.alerts:
         if alert.status and alert.status != "firing":
@@ -486,13 +604,83 @@ async def alert_webhook(payload: AlertmanagerPayload, request: Request):
         )
         fingerprint = incident["alertmanager"]["fingerprint"]
         dedup_key = f"{fingerprint}|{alert.startsAt or payload.groupKey}"
+        try:
+            settings = load_data_source_settings()
+            context = resolve_incident_context(incident, settings)
+            incident = apply_context_to_incident(incident, context)
+        except (DataSourceConfigError, IncidentContextError) as exc:
+            metrics.ALERTS_RECEIVED.labels("invalid_context").inc()
+            metrics.DATASOURCE_MAPPING_ERRORS.labels(
+                "context",
+                "context_error",
+            ).inc()
+            logger.warning(
+                "Rejected alert %s because context is invalid: %s",
+                incident["incident_id"],
+                exc,
+            )
+            audit_incident = {
+                **incident,
+                "service": incident.get("service") or "unresolved",
+                "environment": incident.get("environment") or "unresolved",
+            }
+            try:
+                _save_alert_event(
+                    raw_payload,
+                    audit_incident,
+                    dedup_key,
+                    processing_status="rejected_context",
+                    error_message=str(exc),
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to persist rejected alert event %s",
+                    incident["incident_id"],
+                )
+            skipped.append(
+                {
+                    "incident_id": incident["incident_id"],
+                    "trace_id": incident["trace_id"],
+                    "reason": "invalid_context",
+                    "detail": str(exc),
+                }
+            )
+            _broadcast(
+                {
+                    "type": "alert_rejected",
+                    "incident_id": incident["incident_id"],
+                    "trace_id": incident["trace_id"],
+                    "reason": "invalid_context",
+                    "message": str(exc),
+                }
+            )
+            continue
 
         if fingerprint in _alert_running or dedup_key in _alert_seen:
             metrics.ALERTS_RECEIVED.labels("duplicate").inc()
             skipped.append(
                 {
                     "incident_id": incident["incident_id"],
+                    "trace_id": incident["trace_id"],
                     "reason": "already_running_or_duplicate",
+                }
+            )
+            continue
+
+        try:
+            _save_alert_event(raw_payload, incident, dedup_key)
+        except Exception as exc:
+            metrics.ALERTS_RECEIVED.labels("persistence_error").inc()
+            logger.exception(
+                "Failed to persist alert event %s",
+                incident["incident_id"],
+            )
+            skipped.append(
+                {
+                    "incident_id": incident["incident_id"],
+                    "trace_id": incident["trace_id"],
+                    "reason": "alert_persistence_failed",
+                    "detail": str(exc),
                 }
             )
             continue
@@ -504,8 +692,10 @@ async def alert_webhook(payload: AlertmanagerPayload, request: Request):
             {
                 "type": "alert",
                 "incident_id": incident["incident_id"],
+                "trace_id": incident["trace_id"],
                 "service": incident["service"],
                 "severity": incident["severity"],
+                "environment": incident["environment"],
                 "metric": incident["alert"]["metric"],
                 "value": incident["alert"]["value"],
                 "threshold": incident["alert"]["threshold"],
@@ -522,6 +712,7 @@ async def alert_webhook(payload: AlertmanagerPayload, request: Request):
         started.append(
             {
                 "incident_id": incident["incident_id"],
+                "trace_id": incident["trace_id"],
                 "service": incident["service"],
                 "severity": incident["severity"],
             }
@@ -669,14 +860,22 @@ def get_report(incident_id: str, user: str = Depends(get_current_user)):
 @app.get("/incidents/reports")
 def list_reports(
     keyword: str = Query("", max_length=64),
+    source: str = Query("all", pattern="^(all|mine|system)$"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user: str = Depends(get_current_user),
 ):
     """List historical reports (newest first); optional keyword filters
     incident_id / service / severity."""
-    where = "(owner_username = %s OR owner_username = 'system')"
-    params: List[Any] = [user]
+    if source == "mine":
+        where = "owner_username = %s"
+        params: List[Any] = [user]
+    elif source == "system":
+        where = "owner_username = 'system'"
+        params = []
+    else:
+        where = "(owner_username = %s OR owner_username = 'system')"
+        params = [user]
     select = (
         "SELECT id, incident_id, service, severity, owner_username, "
         "DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H:%%i:%%s') AS created_at "
@@ -720,19 +919,46 @@ def delete_all_reports(user: str = Depends(get_current_user)):
     return {"ok": True, "deleted": affected}
 
 
-@app.get("/incidents/reports/{rid}")
-def get_report_by_id(rid: int, user: str = Depends(get_current_user)):
-    """Retrieve one historical report by its run id."""
+@app.post("/incidents/reports/batch-delete")
+def delete_selected_reports(
+    req: BatchDeleteReportsRequest,
+    user: str = Depends(get_current_user),
+):
+    """Delete selected reports owned by the current user."""
+    placeholders = ", ".join(["%s"] * len(req.ids))
+    affected = db.execute(
+        f"DELETE FROM reports WHERE id IN ({placeholders}) "
+        "AND (owner_username = %s OR owner_username = 'system')",
+        tuple(req.ids + [user]),
+    )
+    return {
+        "ok": True,
+        "requested": len(req.ids),
+        "deleted": affected,
+    }
+
+
+def _load_visible_report(report_id: int, user: str) -> Dict[str, Any]:
     rows = db.query(
         "SELECT id, incident_id, service, severity, owner_username, payload, "
         "DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H:%%i:%%s') AS created_at "
         "FROM reports WHERE id = %s "
         "AND (owner_username = %s OR owner_username = 'system')",
-        (rid, user),
+        (report_id, user),
     )
     if not rows:
-        raise HTTPException(status_code=404, detail=f"No report with id {rid}")
+        raise HTTPException(
+            status_code=404,
+            detail=f"No report with id {report_id}",
+        )
     row = rows[0]
+    try:
+        payload = json.loads(row["payload"])
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Report {report_id} contains invalid JSON",
+        ) from exc
     return {
         "id": row["id"],
         "incident_id": row["incident_id"],
@@ -740,15 +966,57 @@ def get_report_by_id(rid: int, user: str = Depends(get_current_user)):
         "severity": row["severity"],
         "owner_username": row["owner_username"],
         "created_at": row["created_at"],
-        "payload": json.loads(row["payload"]),
+        "payload": payload,
     }
+
+
+@app.get("/incidents/reports/{rid}")
+def get_report_by_id(rid: int, user: str = Depends(get_current_user)):
+    """Retrieve one historical report by its run id."""
+    return _load_visible_report(rid, user)
+
+
+@app.get("/incidents/reports/{rid}/download")
+def download_report(
+    rid: int,
+    user: str = Depends(get_current_user),
+):
+    """Download one visible report as a Markdown file."""
+    report = _load_visible_report(rid, user)
+    content = report["payload"].get("report")
+    if not isinstance(content, str) or not content.strip():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Report {rid} does not contain a downloadable report",
+        )
+
+    safe_incident = re.sub(
+        r"[^A-Za-z0-9_.-]+",
+        "-",
+        str(report["incident_id"]),
+    ).strip("-") or "report"
+    safe_time = re.sub(
+        r"[^0-9]+",
+        "",
+        str(report["created_at"]),
+    )
+    filename = f"sre-report-{safe_incident}-{safe_time or rid}.md"
+    return Response(
+        content=content,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.delete("/incidents/reports/{rid}")
 def delete_report_by_id(rid: int, user: str = Depends(get_current_user)):
-    """Delete one historical report by its run id (permanent)."""
+    """Delete one visible report by its run id (permanent)."""
     affected = db.execute(
-        "DELETE FROM reports WHERE id = %s AND owner_username = %s",
+        "DELETE FROM reports WHERE id = %s "
+        "AND (owner_username = %s OR owner_username = 'system')",
         (rid, user),
     )
     if not affected:

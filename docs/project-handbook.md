@@ -23,7 +23,7 @@
   -> Prometheus 和 Grafana 监控系统自身
 ```
 
-它不负责运行业务系统，也不直接替代真实日志平台、监控平台或工单系统。当前日志和指标来自 `data/incidents` 中的故障样例。真实生产接入需要把工具层替换为 Loki、Prometheus、CMDB 或其他数据源。
+它不负责运行业务系统，也不直接替代真实日志平台、监控平台或工单系统。`sample` 模式使用 `data/incidents` 中的故障样例；`live` 模式通过 Prometheus `query_range` 查询指标，通过 Elasticsearch `_search` 查询日志。生产环境强制使用 `live`，不会回退到样例。
 
 ## 二、项目解决的问题
 
@@ -54,6 +54,8 @@
 - Prometheus
 - Alertmanager
 - Grafana
+- Elasticsearch
+- Kibana
 - 模拟业务指标服务
 
 第一次启动：
@@ -114,6 +116,9 @@ $env:MYSQL_DB = "sre_agent"
 
 本地运行时，Prometheus、Grafana 和 Alertmanager 需要自行启动；只有 FastAPI 和 MySQL 是本项目启动的必要条件。
 
+真实数据源模式还需要设置 `DATA_SOURCE_MODE=live`、`PROMETHEUS_URL` 和
+`ELK_URL`。完整配置见 [数据源接入手册](data-sources.md)。
+
 ### 3.3 启动后的访问地址
 
 | 服务 | 地址 |
@@ -123,6 +128,8 @@ $env:MYSQL_DB = "sre_agent"
 | OpenAPI 文档 | `http://localhost:8000/docs` |
 | Prometheus | `http://localhost:9090` |
 | Alertmanager | `http://localhost:9093` |
+| Elasticsearch | `http://localhost:9201` |
+| Kibana | `http://localhost:5601` |
 | Grafana | `http://localhost:3000` |
 | 模拟指标 | `http://localhost:8001/metrics` |
 
@@ -135,8 +142,8 @@ flowchart LR
     Alertmanager -->|Webhook| FastAPI
     FastAPI --> MySQL
     FastAPI --> LLM
-    FastAPI --> 日志工具
-    FastAPI --> 指标工具
+    FastAPI --> 日志工具 --> Elasticsearch
+    FastAPI --> 指标工具 --> Prometheus
     FastAPI --> Runbook工具
     Prometheus -->|抓取 /metrics| FastAPI
     模拟指标服务 --> Prometheus
@@ -152,10 +159,11 @@ flowchart LR
 | 浏览器前端 | 登录、选择事故、展示 SSE、查看历史报告 | 不直接调用大模型 |
 | FastAPI | 认证、API、事务编排、SSE、告警接入、监控指标 | 不运行被调查的业务系统 |
 | Agent 流水线 | 计划、工具调用、证据整合、RCA 生成 | 不负责持久化和用户认证 |
-| 工具层 | 查询日志、指标和 Runbook | 不负责决定下一步调查 |
+| 工具层 | 按照映射查询 Prometheus、Elasticsearch 和 Runbook | 不负责决定下一步调查 |
 | MySQL | 用户、Token、历史报告 | 不保存运行中的 SSE 连接 |
 | Prometheus | 采集应用指标和模拟业务指标 | 不做事故根因分析 |
 | Alertmanager | 路由和发送告警 | 不生成 RCA |
+| Elasticsearch | 存储和检索业务日志 | 不生成 RCA |
 | Kubernetes | 调度、探针、扩缩容和服务发现 | 不替代应用内部幂等和共享状态设计 |
 
 ### 4.2 三种核心请求流
@@ -168,7 +176,7 @@ flowchart LR
 监控台 -> /incidents/investigate/stream?incident_id=...
 FastAPI -> run_pipeline
 FastAPI -> SSE 推送 stage/plan/step/report/done
-浏览器 -> 更新卡片、进度条和 Markdown 报告
+浏览器 -> 更新当前标签页、进度条和 Markdown 报告
 FastAPI -> MySQL 保存完整结果
 ```
 
@@ -277,9 +285,11 @@ SREOnCallAgent/
 | `POST /incidents/investigate` | 同步执行完整 Agent 流水线 |
 | `GET /incidents/investigate/stream` | 在后台任务中执行流水线，通过 SSE 推送 |
 | `GET /incidents/{id}/report` | 从当前进程的 `_report_store` 读取 |
-| `GET /incidents/reports` | 分页读取当前用户和系统报告，可按关键词搜索 |
+| `GET /incidents/reports` | 分页读取报告，支持 `all/mine/system` 来源筛选和关键词搜索 |
 | `GET /incidents/reports/{rid}` | 按数据库 ID 读取并解析完整 payload |
-| `DELETE /incidents/reports/{rid}` | 删除单条历史报告 |
+| `GET /incidents/reports/{rid}/download` | 下载 Markdown 报告 |
+| `POST /incidents/reports/batch-delete` | 按 ID 批量删除个人或系统报告 |
+| `DELETE /incidents/reports/{rid}` | 删除单条个人或系统报告 |
 | `DELETE /incidents/reports` | 清空当前用户的历史报告 |
 
 #### 报告持久化
@@ -390,11 +400,13 @@ MYSQL_POOL_MAX_CONNECTIONS
 | `users` | `username`, `password_hash`, `salt`, `question`, `answer_hash` | 用户和安全问题 |
 | `tokens` | `token`, `username`, `created_at`, `is_hashed` | Token 哈希 |
 | `reports` | `incident_id`, `service`, `severity`, `owner_username`, `created_at`, `payload` | 按用户隔离的历史报告 |
+| `alert_events` | `trace_id`, `fingerprint`, `incident_id`, `service`, `environment`, `payload`, `normalized`, `processing_status` | 原始 Alertmanager 告警和处理审计 |
 
 #### 索引
 
 - Token 用户名字段。
 - 报告事故 ID。
+- 告警 trace ID、指纹、事故 ID 和接收时间。
 - 报告服务名。
 - 报告严重级别。
 - 报告创建时间。
@@ -638,26 +650,23 @@ LLM_REQUEST_BUDGET_SECONDS
 
 ### 9.1 `src/tools/log_search_tool.py`
 
-在事故 JSON 的 `logs` 数组中搜索。
+`sample` 模式在事故 JSON 的 `logs` 数组中搜索。`live` 模式通过
+`ElasticsearchClient` 调用 `_search`：
 
-- 支持正则表达式。
-- 忽略大小写。
-- 正则非法时退化为普通字符串匹配。
-- 同时搜索日志级别和日志消息。
-- 没找到时返回明确的 `No log entries found` 文本。
+- 先按 `service.environment.cluster.time range` 约束租户范围。
+- 再按文本和日志级别过滤。
+- 结果受最大条数和最大字符数限制。
+- 日志进入模型前会脱敏密码、Token、Cookie 和手机号。
+- 成功、无数据、超时、鉴权和上游错误使用结构化状态区分。
 
 ### 9.2 `src/tools/metric_query_tool.py`
 
-在事故 JSON 的 `metrics` 对象中按名称子串过滤。
+`sample` 模式在事故 JSON 的 `metrics` 对象中按名称过滤。`live` 模式根据
+`service + environment + metric` 从 `config/data_sources.yaml` 解析 PromQL 和数据源，
+调用 Prometheus `/api/v1/query_range`。
 
-例如输入 `db_pool` 可以匹配：
-
-```text
-db_pool_active_connections
-db_pool_wait_seconds
-```
-
-结果按时间点排序后格式化为文本。
+查询窗口以告警 `startsAt` 为中心，step 会根据总时长和最大点数自动放大；最大序列数、
+返回点数和原始 PromQL 权限均受限制。成功数据写入 Evidence，无数据和查询失败分别记录。
 
 ### 9.3 `src/tools/runbook_tool.py`
 
@@ -744,8 +753,8 @@ db_pool_wait_seconds
 
 - 顶部服务状态和 LLM 检测按钮。
 - 左侧事故样例。
-- 左侧历史报告搜索和管理。
-- 中央多调查卡片。
+- 左侧历史报告搜索、来源筛选、多选批量删除和下载。
+- 中央标签页工作区，多个调查或报告一次只展示一个。
 - 自动滚动开关。
 
 ### 11.3 `static/app.js`
@@ -760,7 +769,9 @@ state = {
   runningByIncident,      // 防止同一事故重复执行
   reportOffset,           // 当前分页偏移
   reportTotal,            // 历史报告总数
-  reportKeyword           // 当前搜索词
+  reportKeyword,          // 当前搜索词
+  reportSource,           // all / mine / system
+  selectedReports         // 已选报告 ID
 }
 ```
 
@@ -770,12 +781,15 @@ state = {
 |---|---|
 | `authFetch()` | 自动添加 Bearer Token，401 时返回登录页 |
 | `checkAuth()` | 检查本地 Token |
-| `createRunCard()` | 创建调查卡片 |
+| `createRunCard()` | 创建调查/报告卡片和标签页 |
 | `handleEvent()` | 按 SSE 事件类型更新进度和日志 |
 | `runInvestigation()` | 刷新 Cookie 后创建 EventSource 并订阅调查流 |
 | `loadIncidents()` | 获取故障样例 |
-| `loadReports()` | 分页获取当前用户和系统报告，并支持加载更多 |
-| `loadReport()` | 打开历史报告，重复打开时聚焦已有卡片 |
+| `loadReports()` | 按来源和关键词分页获取报告 |
+| `loadReport()` | 打开报告标签页，重复打开时聚焦已有标签 |
+| `deleteSelectedReports()` | 批量删除个人或系统共享报告 |
+| `downloadHistoricalReport()` | 通过受保护 API 下载 Markdown |
+| `downloadRunReport()` | 下载当前实时调查生成的报告 |
 | `renderMarkdown()` | 项目内置的简化 Markdown 渲染器 |
 | `checkLLM()` | 调用 `/llm/check` |
 | `pollHealth()` | 每 15 秒检查 `/health` |
@@ -798,7 +812,7 @@ SSE 事件处理：
 
 ### 11.4 `static/style.css`
 
-负责监控台、登录页、调查卡片、状态徽章、进度条、表格、代码块和响应式布局。
+负责监控台、登录页、标签页工作区、状态徽章、进度条、报告列表和响应式布局。
 
 ### 11.5 `project-guide.html`
 
@@ -871,7 +885,7 @@ curl -X POST http://localhost:8000/auth/login \
   -d '{"username":"demo-user","password":"demo-pass-123"}'
 ```
 
-登录响应中的 `token` 用于后续接口，同时浏览器会收到 HttpOnly `sre_session` Cookie。手动报告归属于当前用户；Alertmanager 自动报告归属于只读的 `system`，所有登录用户可以查看但不能删除。
+登录响应中的 `token` 用于后续接口，同时浏览器会收到 HttpOnly `sre_session` Cookie。手动报告归属于当前用户；Alertmanager 自动报告归属于共享的 `system`，所有登录用户可查看、下载，并在二次确认后删除。
 
 ### 13.2 查询样例和运行调查
 
@@ -1053,6 +1067,8 @@ kubectl -n sre-oncall rollout restart deployment/sre-oncall-agent
 | `tests/test_alert_webhook.py` | Token、去重、Resolved 忽略、告警转换、持久化失败 |
 | `tests/test_pipeline_and_tools.py` | 路径安全、数据加载、流水线编排、三个工具 |
 | `tests/test_agents.py` | Agent 解析、证据收集、修订和 LLM 重试 |
+| `tests/test_datasources.py` | 配置、上下文、Prometheus/ELK、脱敏、超时和熔断 |
+| `tests/test_live_integration.py` | 真实 Prometheus、Elasticsearch 和 live 流水线 |
 
 运行测试：
 
@@ -1069,15 +1085,16 @@ kubectl -n sre-oncall rollout restart deployment/sre-oncall-agent
   --cov-fail-under=70
 ```
 
-当前结果约为 53 个测试、77% 覆盖率。
+默认测试为 85 个，当前覆盖率 82.48%；另有 3 个真实数据源集成测试，需显式启动本地服务后运行。
 
 ### 17.2 GitHub Actions
 
-`.github/workflows/ci.yml` 包含三个任务：
+`.github/workflows/ci.yml` 包含四个任务：
 
 1. Python 测试和覆盖率门槛。
 2. Docker Compose 配置和 Kubernetes 渲染检查。
-3. Docker 镜像构建。
+3. 真实 Prometheus/Elasticsearch 集成测试。
+4. Docker 镜像构建。
 
 ## 十八、完整演示流程
 
@@ -1122,7 +1139,7 @@ Invoke-RestMethod http://localhost:8000/ready
 
 ### 第六步：查看历史报告
 
-点击历史报告，应打开新的报告卡片。重复点击同一条记录时应聚焦原卡片，而不是重复创建。
+点击历史报告，应打开新的报告标签页。重复点击同一条记录时应聚焦原标签，而不是重复创建。
 
 ### 第七步：查看监控
 
@@ -1239,8 +1256,8 @@ curl http://app:8000/metrics
 
 ### 23.2 数据限制
 
-- 日志和指标是样例。
-- 尚未接入 Loki、CloudWatch、Datadog 或 Kubernetes 实时日志。
+- 已接入 Prometheus 和 Elasticsearch；其他日志后端仍可通过适配器扩展。
+- 业务服务自身的日志采集链路（Filebeat/Logstash/Elastic Agent）不由本项目负责。
 - 报告搜索使用 `LIKE %keyword%`，数据量大时需要全文索引或搜索引擎。
 
 ### 23.3 数据库限制
@@ -1267,7 +1284,7 @@ curl http://app:8000/metrics
 
 1. Redis 共享告警锁、运行状态和 SSE 广播。
 2. 独立工作队列和调查任务状态表。
-3. Loki 和真实 Kubernetes 指标接入。
+3. Kubernetes 指标和日志采集规则接入。
 4. 用户角色、审计日志和登录限流。
 5. 大模型熔断器和成本统计。
 6. Alembic 数据库迁移工具和 MySQL 高可用。
@@ -1277,6 +1294,7 @@ curl http://app:8000/metrics
 
 - [项目 README](../README.md)
 - [架构说明](architecture.md)
+- [真实数据源接入手册](data-sources.md)
 - [运维 Runbook](runbooks/sre-oncall-agent.md)
 - [故障演练](fault-drills.md)
 - [面试演示指南](interview-guide.md)

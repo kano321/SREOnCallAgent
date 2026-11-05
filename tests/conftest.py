@@ -5,7 +5,8 @@ from src.api import main
 
 
 @pytest.fixture(autouse=True)
-def reset_runtime_state():
+def reset_runtime_state(monkeypatch):
+    monkeypatch.setenv("DATA_SOURCE_MODE", "sample")
     main._alert_running.clear()
     main._alert_seen.clear()
     main._alert_subscribers.clear()

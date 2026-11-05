@@ -36,8 +36,25 @@
         <div class="report-tools">
           <input type="text" id="reportSearch" class="report-search"
                  placeholder="🔍 搜索事故关键词…" autocomplete="off">
+          <select id="reportSourceFilter" class="report-source-filter" title="筛选报告来源">
+            <option value="all">全部</option>
+            <option value="mine">我的</option>
+            <option value="system">系统</option>
+          </select>
           <button id="searchBtn" class="btn-search" title="按关键词搜索">搜索</button>
-          <button id="clearReportsBtn" class="btn-clear" title="清空当前账号的历史报告">清空我的</button>
+        </div>
+        <div class="report-bulk">
+          <label class="report-select-all">
+            <input type="checkbox" id="selectAllReports">
+            全选已加载
+          </label>
+          <span id="selectedReportCount">已选 0</span>
+          <button id="batchDeleteReportsBtn" class="btn-batch-delete" disabled>
+            删除选中
+          </button>
+          <button id="clearReportsBtn" class="btn-clear" title="清空当前账号的历史报告">
+            清空我的
+          </button>
         </div>
         <ul id="reportList" class="report-list"></ul>
         <button id="loadMoreReports" class="btn-load-more" style="display:none">加载更多</button>
@@ -46,6 +63,7 @@
 
     <!-- ============ 主内容区 ============ -->
     <section class="content">
+      <div id="workspaceTabs" class="workspace-tabs" role="tablist" aria-label="报告与调查标签页"></div>
       <div id="runs" class="runs">
         <div class="placeholder" id="emptyHint">选择左侧事故，点击「开始调查」</div>
       </div>

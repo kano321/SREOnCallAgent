@@ -2,7 +2,7 @@
 
 ## 系统定位
 
-本项目是一个事故调查控制面，不负责运行被调查的业务负载。它接收 Prometheus 和 Alertmanager 产生的告警，调用日志、指标和 Runbook 工具收集证据，再通过大模型生成根因分析和复盘报告。
+本项目是一个事故调查控制面，不负责运行被调查的业务负载。它接收 Prometheus 和 Alertmanager 产生的告警，按照版本化映射查询 Prometheus 时序和 Elasticsearch 日志，再结合 Runbook 证据调用大模型生成根因分析和复盘报告。`sample` 模式保留离线故障样例，`live` 模式不允许回退到样例数据。
 
 ```mermaid
 flowchart TB
@@ -26,6 +26,7 @@ flowchart TB
 
     subgraph 外部依赖
         大模型[OpenAI 兼容模型]
+        Elasticsearch[Elasticsearch / ELK]
     end
 
     subgraph 可观测性
@@ -38,6 +39,8 @@ flowchart TB
     API --> 流水线
     流水线 --> 故障数据
     流水线 --> 大模型
+    流水线 -->|query_range| Prometheus
+    流水线 -->|_search| Elasticsearch
     API --> 数据库
     流水线 --> SSE --> 浏览器
     API --> 指标接口 --> Prometheus --> Grafana
@@ -55,13 +58,17 @@ sequenceDiagram
     participant I as 调查 Agent
     participant R as 复盘 Agent
     participant DB as MySQL
+    participant E as Elasticsearch
 
     P->>A: 告警进入 Firing 状态
     A->>API: POST /webhook/alert
     API->>API: 校验 Token、执行重复抑制
+    API->>DB: 保存原始告警与标准化上下文
     API->>T: 生成调查计划
     T->>I: 输出结构化工具调用计划
-    I->>I: 查询日志、指标和 Runbook
+    I->>P: Prometheus query_range
+    I->>E: Elasticsearch _search
+    I->>I: 归一化证据、无数据和查询错误
     I->>R: 传递证据和根因假设
     R->>R: 起草、评审、修订
     R-->>API: 返回 Markdown 格式 RCA 报告
@@ -78,6 +85,7 @@ sequenceDiagram
 | MySQL | 用户、Token 哈希和按用户隔离的历史报告 | 持久化磁盘 |
 | Prometheus | 采集应用和模拟业务指标 | 持久化时序数据 |
 | Alertmanager | 将触发规则发送给应用 | 持久化通知状态 |
+| Elasticsearch | 按服务、环境和时间范围查询日志 | 持久化日志索引 |
 | Grafana | 展示服务健康、延迟和调查指标 | 持久化面板配置 |
 
 ## 关键可靠性设计
@@ -98,6 +106,17 @@ sequenceDiagram
 每条告警使用 Alertmanager 指纹和 `startsAt` 组成去重键。正在调查的指纹和去重时间窗口内的重复告警会被跳过。
 
 当前去重状态保存在进程内，因此部署基线保持单副本。多副本场景需要将这部分状态迁移到 Redis 或数据库。
+
+### 真实数据源边界
+
+原始 Alertmanager Payload 在启动调查前写入 `alert_events`。版本化配置
+`config/data_sources.yaml` 完成服务到数据源、告警到指标、逻辑字段到 ELK 字段的映射。
+工具请求统一包含服务、环境、集群、时间范围和 trace ID；响应统一包含 source、
+query、time_range、data、summary、truncated、error_type、warnings 和 trace_id。
+
+Prometheus 查询使用 `query_range` 并按最大点数动态调整 step。Elasticsearch 查询使用
+bool filter 固定服务、环境和时间范围后再进行文本匹配。远程请求具有超时、重试和熔断；
+成功数据进入 RCA 证据，无数据进入 `data_gaps`，连接或权限错误进入 `tool_errors`。
 
 ### LLM 请求重试
 
@@ -123,7 +142,7 @@ Kubernetes Ingress 已关闭代理缓冲并放宽超时时间。服务端使用�
 - `incident_id` 只允许安全字符，并校验最终路径位于故障样例目录内。
 - 应用容器使用 UID 999 运行，根文件系统只读。
 - Kubernetes Secret 不提交到仓库，只保留示例模板。
-- 手动调查报告按用户隔离，Alertmanager 自动报告使用只读的 `system` 所有者。
+- 手动调查报告按用户隔离，Alertmanager 自动报告使用共享的 `system` 所有者；删除系统报告会影响所有用户。
 
 ## 当前扩展限制
 

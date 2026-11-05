@@ -7,6 +7,10 @@ from src.agents.investigation_agent import InvestigationAgent
 from src.agents.postmortem_agent import PostmortemAgent
 from src.agents.triage_agent import TriageAgent
 from src.core.llm_client import HelloAgentsLLM, LLMError, classify_llm_error
+from src.datasources.contracts import (
+    DataSourceResponse,
+    DataSourceStatus,
+)
 
 
 class FakeLLM:
@@ -73,6 +77,9 @@ def test_investigation_collects_evidence_and_finishes():
 
     assert findings["root_cause"] == "Missing database index"
     assert findings["evidence"][0]["tool"] == "log_search"
+    assert findings["queries"][0]["status"] == "success"
+    assert findings["data_gaps"] == []
+    assert findings["tool_errors"] == []
     assert any(event["type"] == "root_cause" for event in events)
 
 
@@ -98,6 +105,86 @@ def test_investigation_skips_duplicate_tool_calls():
 
     observations = [event["observation"] for event in events if event["type"] == "step"]
     assert any("already called this tool" in observation for observation in observations)
+
+
+def test_investigation_records_data_gap_without_evidence():
+    class NoDataTool:
+        name = "log_search"
+        description = "test"
+        last_response = DataSourceResponse(
+            source="elasticsearch:default",
+            query="not found",
+            time_range={"start": "a", "end": "b"},
+            data=[],
+            summary={"total_hits": 0},
+            trace_id="trace-test",
+            status=DataSourceStatus.NO_DATA,
+        )
+
+        def run(self, _query):
+            return "no data"
+
+    llm = FakeLLM(
+        [
+            "Thought: inspect logs\nAction: log_search[not found]",
+            "Thought: no evidence\nAction: Finish[Unable to determine]",
+        ]
+    )
+    incident = pipeline.load_incident("db_pool_exhaustion")
+    agent = InvestigationAgent(
+        llm,
+        incident,
+        str(pipeline.RUNBOOKS_DIR),
+        verbose=False,
+    )
+    agent.tools["log_search"] = NoDataTool()
+
+    findings = agent.run(
+        [{"tool": "log_search", "query": "not found", "reason": "test"}]
+    )
+
+    assert findings["evidence"] == []
+    assert findings["data_gaps"][0]["source"] == "elasticsearch:default"
+    assert findings["tool_errors"] == []
+
+
+def test_investigation_records_tool_error_separately():
+    class FailedTool:
+        name = "metric_query"
+        description = "test"
+        last_response = DataSourceResponse.error(
+            source="prometheus:default",
+            query="query",
+            request=None,
+            error_type="timeout",
+            message="timed out",
+            trace_id="trace-test",
+        )
+
+        def run(self, _query):
+            return "error"
+
+    llm = FakeLLM(
+        [
+            "Thought: query metric\nAction: metric_query[query]",
+            "Thought: data unavailable\nAction: Finish[Unable to determine]",
+        ]
+    )
+    incident = pipeline.load_incident("db_pool_exhaustion")
+    agent = InvestigationAgent(
+        llm,
+        incident,
+        str(pipeline.RUNBOOKS_DIR),
+        verbose=False,
+    )
+    agent.tools["metric_query"] = FailedTool()
+
+    findings = agent.run(
+        [{"tool": "metric_query", "query": "query", "reason": "test"}]
+    )
+
+    assert findings["evidence"] == []
+    assert findings["tool_errors"][0]["error_type"] == "timeout"
 
 
 def test_postmortem_accepts_high_score():

@@ -37,6 +37,14 @@ kubectl -n sre-oncall create secret generic sre-app-secret \
   --from-literal=LLM_BASE_URL="$LLM_BASE_URL" \
   --from-literal=LLM_MODEL_ID="$LLM_MODEL_ID" \
   --from-literal=WEBHOOK_TOKEN="${WEBHOOK_TOKEN:-sre-webhook-dev}" \
+  --from-literal=PROMETHEUS_USERNAME="${PROMETHEUS_USERNAME:-}" \
+  --from-literal=PROMETHEUS_PASSWORD="${PROMETHEUS_PASSWORD:-}" \
+  --from-literal=PROMETHEUS_TOKEN="${PROMETHEUS_TOKEN:-}" \
+  --from-literal=PROMETHEUS_TENANT_ID="${PROMETHEUS_TENANT_ID:-}" \
+  --from-literal=ELK_USERNAME="${ELK_USERNAME:-}" \
+  --from-literal=ELK_PASSWORD="${ELK_PASSWORD:-}" \
+  --from-literal=ELK_API_KEY="${ELK_API_KEY:-}" \
+  --from-literal=ELK_TENANT_ID="${ELK_TENANT_ID:-}" \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
@@ -110,5 +118,7 @@ kubectl -n sre-oncall get events --sort-by=.lastTimestamp
 - MySQL 是单个 StatefulSet 实例，不具备生产级高可用能力。
 - Ingress 清单默认使用 ingress-nginx，本地验证可以不启用 Ingress。
 - Pod 已配置 Prometheus 抓取注解，但集群中仍需单独部署 Prometheus Operator 或等价的抓取配置。
+- ConfigMap 默认启用 `DATA_SOURCE_MODE=live`，部署前必须把 `PROMETHEUS_URL` 和 `ELK_URL` 改为集群可访问的真实地址，并通过 Secret 注入只读凭据。
+- 真实 ELK 字段与默认映射不同时，修改镜像中的 `config/data_sources.yaml`，或挂载自定义映射 ConfigMap。
 - 扩展到多副本前，必须先将共享状态迁移到 Redis，并完成跨副本一致性测试。
 - 旧 Token 查询参数鉴权在 Kubernetes 配置中默认关闭，前端使用 HttpOnly Cookie 连接 SSE。

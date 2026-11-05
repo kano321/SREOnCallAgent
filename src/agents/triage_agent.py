@@ -11,9 +11,13 @@ You are a senior Site Reliability Engineer (SRE) responding to a production inci
 Your job is to create a concise, ordered investigation plan from the alert details below.
 
 Each plan step should be ONE specific investigation action using ONE of these tools:
-- log_search: search logs by keyword or regex
-- metric_query: query a time-series metric by name
+- log_search: search logs; query is JSON such as {{"text":"ERROR","level":"ERROR"}}
+- metric_query: query a mapped metric; query is JSON such as {{"metric":"latency_metric_name"}}
 - runbook_lookup: look up remediation steps by error pattern
+
+The tools automatically scope service, environment, cluster, time range, and
+data-source instance from the alert. Never invent those values and never emit raw
+PromQL in the plan.
 
 Alert Details:
 {alert_json}
@@ -28,8 +32,8 @@ Output ONLY the Python list, wrapped in ```python ... ```. No other text.
 Example:
 ```python
 [
-  {{"tool": "log_search", "query": "ERROR", "reason": "查找所有错误级别日志，识别故障模式"}},
-  {{"tool": "metric_query", "query": "latency", "reason": "量化延迟劣化趋势"}},
+  {{"tool": "log_search", "query": "{{\"text\":\"ERROR\",\"level\":\"ERROR\"}}", "reason": "查找所有错误级别日志，识别故障模式"}},
+  {{"tool": "metric_query", "query": "{{\"metric\":\"latency_metric_name\"}}", "reason": "量化延迟劣化趋势"}},
   {{"tool": "runbook_lookup", "query": "high latency", "reason": "获取标准处置步骤"}}
 ]
 ```
@@ -58,7 +62,10 @@ class TriageAgent:
         alert_summary = {
             "incident_id": incident["incident_id"],
             "service": incident["service"],
+            "environment": incident.get("environment"),
+            "cluster": incident.get("cluster"),
             "severity": incident["severity"],
+            "labels": incident.get("labels", {}),
             "alert": incident["alert"],
         }
         prompt = TRIAGE_PROMPT.format(alert_json=json.dumps(alert_summary, indent=2))
@@ -97,11 +104,16 @@ class TriageAgent:
     def _fallback_plan(self, incident: Dict[str, Any]) -> List[Dict[str, str]]:
         service = incident.get("service", "unknown")
         return [
-            {"tool": "log_search", "query": "ERROR",
+            {"tool": "log_search",
+             "query": '{"text":"ERROR","level":"ERROR"}',
              "reason": "Find all error-level log entries"},
-            {"tool": "log_search", "query": "CRITICAL",
+            {"tool": "log_search",
+             "query": '{"text":"CRITICAL","level":"CRITICAL"}',
              "reason": "Find critical-severity log entries"},
-            {"tool": "metric_query", "query": "error",
+            {"tool": "metric_query",
+             "query": json.dumps(
+                 {"metric": incident.get("alert", {}).get("metric") or ""}
+             ),
              "reason": "Check error rate trend over time"},
             {"tool": "runbook_lookup", "query": incident["alert"].get("description", "incident"),
              "reason": "Retrieve standard remediation steps"},

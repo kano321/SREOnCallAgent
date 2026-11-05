@@ -44,3 +44,28 @@ INVESTIGATIONS_IN_PROGRESS = Gauge(
     "sre_investigations_in_progress",
     "Incident investigations currently running.",
 )
+
+DATASOURCE_REQUESTS = Counter(
+    "sre_datasource_requests_total",
+    "Live data-source requests grouped by outcome.",
+    ("source", "operation", "status", "error_type"),
+)
+
+DATASOURCE_DURATION = Histogram(
+    "sre_datasource_request_duration_seconds",
+    "Live data-source request duration.",
+    ("source", "operation"),
+    buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+)
+
+DATASOURCE_TRUNCATED = Counter(
+    "sre_datasource_truncated_total",
+    "Data-source responses truncated by safety limits.",
+    ("source", "operation"),
+)
+
+DATASOURCE_MAPPING_ERRORS = Counter(
+    "sre_datasource_mapping_errors_total",
+    "Data-source or context mapping failures.",
+    ("source", "error_type"),
+)

@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=app:app src ./src
 COPY --chown=app:app static ./static
 COPY --chown=app:app data ./data
+COPY --chown=app:app config ./config
 
 USER app
 
