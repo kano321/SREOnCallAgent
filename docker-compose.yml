@@ -86,8 +86,6 @@ services:
   demo-exporter:
     image: python:3.12-alpine
     restart: unless-stopped
-    environment:
-      DEMO_CYCLE_SECONDS: "360"
     ports:
       - "8001:8001"
     volumes:

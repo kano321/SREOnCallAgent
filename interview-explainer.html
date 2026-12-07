@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="SRE On-Call Agent 项目面试讲解页面：用通俗语言解释告警、Agent、日志、指标和 RCA。">
+  <title>SRE On-Call Agent · 面试讲解版</title>
+  <style>
+    :root {
+      --paper: #f4f5f2;
+      --card: #fffefa;
+      --ink: #17212b;
+      --muted: #5d6974;
+      --faint: #89939c;
+      --line: #d7dcda;
+      --navy: #16324f;
+      --teal: #0f766e;
+      --teal-soft: #dff3ef;
+      --amber: #b85f18;
+      --amber-soft: #fff0da;
+      --red: #a43a32;
+      --red-soft: #fde5e1;
+      --blue: #2865a8;
+      --blue-soft: #e3edf9;
+      --violet: #6650a4;
+      --violet-soft: #eee9fb;
+      --shadow: 0 12px 30px rgba(30, 44, 55, 0.07);
+      --radius: 10px;
+      --mono: "Cascadia Code", Consolas, "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(rgba(23, 33, 43, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(23, 33, 43, 0.025) 1px, transparent 1px),
+        var(--paper);
+      background-size: 28px 28px;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      line-height: 1.72;
+    }
+
+    a { color: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, a:focus-visible, summary:focus-visible {
+      outline: 3px solid rgba(15, 118, 110, 0.28);
+      outline-offset: 2px;
+    }
+
+    .reading-progress {
+      position: fixed;
+      inset: 0 auto auto 0;
+      z-index: 100;
+      width: 0;
+      height: 4px;
+      background: var(--teal);
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      border-bottom: 1px solid rgba(215, 220, 218, 0.92);
+      background: rgba(244, 245, 242, 0.94);
+      backdrop-filter: blur(14px);
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      min-height: 60px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: none;
+      font-weight: 700;
+      color: var(--navy);
+    }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      color: white;
+      background: var(--navy);
+      font: 700 13px var(--mono);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex: 1;
+    }
+    .nav::-webkit-scrollbar { display: none; }
+    .nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .nav a:hover, .nav a.active {
+      color: var(--navy);
+      background: white;
+    }
+    .print-btn {
+      flex: none;
+      border: 1px solid var(--line);
+      background: white;
+      color: var(--navy);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .print-btn:hover { border-color: var(--navy); }
+
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    section { padding: 72px 0; scroll-margin-top: 76px; }
+    section + section { border-top: 1px solid rgba(215, 220, 218, 0.85); }
+    .section-kicker {
+      margin: 0 0 8px;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    h2 {
+      margin: 0;
+      color: var(--navy);
+      font-size: clamp(27px, 3vw, 36px);
+      line-height: 1.25;
+      letter-spacing: 0;
+    }
+    .section-lead {
+      max-width: 820px;
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 16px;
+    }
+    .section-head { margin-bottom: 30px; }
+
+    .hero {
+      padding-top: 64px;
+      padding-bottom: 62px;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(360px, 0.85fr);
+      gap: 46px;
+      align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+      color: var(--amber);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    .eyebrow::before {
+      content: "";
+      width: 22px;
+      height: 2px;
+      background: var(--amber);
+    }
+    h1 {
+      margin: 0;
+      color: var(--navy);
+      font-size: clamp(38px, 5.2vw, 66px);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+      max-width: 760px;
+    }
+    .hero-lead {
+      max-width: 730px;
+      margin: 22px 0 0;
+      color: var(--muted);
+      font-size: 18px;
+    }
+    .hero-lead strong { color: var(--ink); }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+    .tag {
+      padding: 5px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.72);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .tag b { color: var(--navy); }
+
+    .hero-map {
+      position: relative;
+      min-height: 430px;
+      padding: 22px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+      box-shadow: var(--shadow);
+    }
+    .hero-map::before {
+      content: "ONE ALERT → ONE INVESTIGATION";
+      position: absolute;
+      top: 14px;
+      right: 16px;
+      color: var(--faint);
+      font: 700 9px var(--mono);
+      letter-spacing: 0.08em;
+    }
+    .map-label {
+      margin-top: 18px;
+      color: var(--faint);
+      font: 700 10px var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .map-row {
+      display: grid;
+      grid-template-columns: 1fr 28px 1fr;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .map-node {
+      min-height: 62px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: white;
+    }
+    .map-node b { display: block; color: var(--navy); font-size: 13px; }
+    .map-node span { display: block; color: var(--muted); font-size: 11px; }
+    .map-node.source { border-left: 4px solid var(--red); }
+    .map-node.api { border-left: 4px solid var(--blue); }
+    .map-node.agent { border-left: 4px solid var(--teal); }
+    .map-node.data { border-left: 4px solid var(--amber); }
+    .map-arrow { color: var(--faint); text-align: center; font-size: 18px; }
+    .map-wide {
+      margin-top: 10px;
+      padding: 12px;
+      border: 1px dashed #a9bbb8;
+      border-radius: 7px;
+      background: var(--teal-soft);
+      color: #184e49;
+      font-size: 12px;
+    }
+    .map-wide b { color: var(--teal); }
+    .map-tools {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 9px;
+    }
+    .map-tool {
+      padding: 8px 6px;
+      text-align: center;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: white;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .one-line {
+      margin-top: 34px;
+      padding: 18px 22px;
+      border-left: 4px solid var(--amber);
+      border-radius: 0 8px 8px 0;
+      background: var(--amber-soft);
+      color: #5d3b20;
+      font-size: 15px;
+    }
+    .one-line b { color: #3f2917; }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .info-card {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+      box-shadow: 0 6px 18px rgba(30, 44, 55, 0.035);
+    }
+    .code-badge {
+      display: inline-grid;
+      place-items: center;
+      min-width: 34px;
+      height: 28px;
+      padding: 0 8px;
+      margin-bottom: 14px;
+      border-radius: 5px;
+      color: white;
+      background: var(--navy);
+      font: 800 10px var(--mono);
+      letter-spacing: 0.05em;
+    }
+    .info-card h3 { margin: 0 0 7px; color: var(--navy); font-size: 17px; }
+    .info-card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .info-card .plain {
+      margin-top: 11px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+    .info-card.red .code-badge { background: var(--red); }
+    .info-card.blue .code-badge { background: var(--blue); }
+    .info-card.teal .code-badge { background: var(--teal); }
+    .info-card.amber .code-badge { background: var(--amber); }
+    .info-card.violet .code-badge { background: var(--violet); }
+
+    .architecture {
+      padding: 26px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+      box-shadow: var(--shadow);
+    }
+    .arch-layer {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      gap: 18px;
+      align-items: stretch;
+      padding: 14px 0;
+    }
+    .arch-layer + .arch-layer { border-top: 1px dashed var(--line); }
+    .arch-label {
+      display: flex;
+      align-items: center;
+      color: var(--faint);
+      font: 700 11px var(--mono);
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+    }
+    .arch-nodes {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 10px;
+    }
+    .arch-node {
+      padding: 14px 15px;
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--blue);
+      border-radius: 7px;
+      background: white;
+      font-size: 13px;
+    }
+    .arch-node b { display: block; color: var(--navy); }
+    .arch-node span { color: var(--muted); font-size: 12px; }
+    .arch-node.teal { border-top-color: var(--teal); }
+    .arch-node.amber { border-top-color: var(--amber); }
+    .arch-node.red { border-top-color: var(--red); }
+    .arch-node.violet { border-top-color: var(--violet); }
+    .data-flow {
+      margin-top: 22px;
+      padding: 16px;
+      border-radius: 8px;
+      color: #27434d;
+      background: #eaf2f1;
+      font: 600 12.5px var(--mono);
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    .timeline {
+      position: relative;
+      display: grid;
+      gap: 12px;
+      margin-left: 18px;
+      padding-left: 34px;
+    }
+    .timeline::before {
+      content: "";
+      position: absolute;
+      top: 12px;
+      bottom: 12px;
+      left: 10px;
+      width: 2px;
+      background: #b7c8c5;
+    }
+    .timeline-step {
+      position: relative;
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+    }
+    .timeline-step::before {
+      content: attr(data-step);
+      position: absolute;
+      left: -46px;
+      top: 15px;
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      border: 2px solid var(--paper);
+      border-radius: 50%;
+      color: white;
+      background: var(--teal);
+      font: 800 11px var(--mono);
+      box-shadow: 0 0 0 2px #9fc9c3;
+    }
+    .timeline-step h3 { margin: 0 0 5px; color: var(--navy); font-size: 16px; }
+    .timeline-step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .timeline-step code, .inline-code {
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #1d5961;
+      background: #e8f2f1;
+      font-family: var(--mono);
+      font-size: 0.92em;
+    }
+
+    .agent-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 15px;
+    }
+    .agent-card {
+      position: relative;
+      padding: 24px 22px 20px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+    }
+    .agent-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 4px;
+      background: var(--blue);
+    }
+    .agent-card:nth-child(2)::before { background: var(--teal); }
+    .agent-card:nth-child(3)::before { background: var(--violet); }
+    .agent-step {
+      color: var(--faint);
+      font: 800 11px var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .agent-card h3 { margin: 8px 0 3px; color: var(--navy); font-size: 20px; }
+    .agent-paradigm { color: var(--blue); font-size: 12px; font-weight: 700; }
+    .agent-card:nth-child(2) .agent-paradigm { color: var(--teal); }
+    .agent-card:nth-child(3) .agent-paradigm { color: var(--violet); }
+    .agent-card p { color: var(--muted); font-size: 13.5px; }
+    .agent-card ul { margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+    .agent-card li { margin: 6px 0; }
+    .agent-quote {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: #f3f5f4;
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+    .react-loop {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .loop-chip {
+      padding: 4px 9px;
+      border-radius: 5px;
+      background: var(--teal-soft);
+      color: var(--teal);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .loop-arrow { color: var(--faint); }
+
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .mode-card {
+      padding: 23px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+    }
+    .mode-card.live { border-color: #8bc4b9; background: #fbfefd; }
+    .mode-pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 5px;
+      color: var(--blue);
+      background: var(--blue-soft);
+      font: 800 11px var(--mono);
+    }
+    .mode-card.live .mode-pill { color: var(--teal); background: var(--teal-soft); }
+    .mode-card h3 { margin: 12px 0 6px; color: var(--navy); font-size: 19px; }
+    .mode-card p { color: var(--muted); font-size: 13.5px; }
+    .mode-card ul { margin: 11px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+
+    .split-note {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-top: 16px;
+    }
+    .note-box {
+      padding: 18px;
+      border-radius: 8px;
+      background: var(--blue-soft);
+    }
+    .note-box.warm { background: var(--amber-soft); }
+    .note-box h3 { margin: 0 0 7px; color: var(--navy); font-size: 15px; }
+    .note-box p { margin: 0; color: var(--muted); font-size: 13px; }
+
+    .engineering-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .engineer-card {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+    }
+    .engineer-card h3 { margin: 0 0 8px; color: var(--navy); font-size: 16px; }
+    .engineer-card p { margin: 0; color: var(--muted); font-size: 13px; }
+    .engineer-card .why {
+      margin-top: 12px;
+      color: var(--teal);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .feature-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px;
+      margin-top: 26px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--line);
+    }
+    .feature-cell {
+      padding: 17px;
+      background: var(--card);
+    }
+    .feature-cell b { display: block; color: var(--navy); font-size: 14px; }
+    .feature-cell span { color: var(--muted); font-size: 12px; }
+
+    .pitch-shell {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+      overflow: hidden;
+    }
+    .tab-list { display: flex; gap: 2px; padding: 10px 10px 0; background: #eef1ef; }
+    .tab-btn {
+      border: 0;
+      border-radius: 7px 7px 0 0;
+      padding: 10px 16px;
+      color: var(--muted);
+      background: transparent;
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      color: var(--navy);
+      background: var(--card);
+      font-weight: 700;
+    }
+    .tab-panel { display: none; padding: 25px; }
+    .tab-panel.active { display: block; }
+    .pitch-text {
+      margin: 0;
+      color: #263542;
+      font-size: 15px;
+      line-height: 1.9;
+      white-space: pre-line;
+    }
+    .pitch-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 18px;
+    }
+    .action-btn {
+      border: 1px solid var(--teal);
+      border-radius: 6px;
+      padding: 7px 12px;
+      color: var(--teal);
+      background: white;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .action-btn:hover { background: var(--teal-soft); }
+    .copy-status { color: var(--teal); font-size: 12px; }
+
+    .qa-list { display: grid; gap: 9px; margin-top: 18px; }
+    details.qa {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+    }
+    details.qa summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 15px 18px;
+      color: var(--navy);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      list-style: none;
+    }
+    details.qa summary::-webkit-details-marker { display: none; }
+    details.qa summary::after {
+      content: "+";
+      color: var(--teal);
+      font-size: 20px;
+      font-weight: 400;
+    }
+    details.qa[open] summary::after { content: "−"; }
+    .qa-answer {
+      padding: 0 18px 17px;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .qa-answer strong { color: var(--ink); }
+
+    .demo-steps {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      counter-reset: demo;
+    }
+    .demo-step {
+      position: relative;
+      min-height: 156px;
+      padding: 20px 17px 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+    }
+    .demo-step::before {
+      counter-increment: demo;
+      content: counter(demo, decimal-leading-zero);
+      color: var(--amber);
+      font: 800 11px var(--mono);
+    }
+    .demo-step h3 { margin: 8px 0 5px; color: var(--navy); font-size: 15px; }
+    .demo-step p { margin: 0; color: var(--muted); font-size: 12.5px; }
+
+    .limitations {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .limit-card {
+      padding: 20px;
+      border-left: 4px solid var(--amber);
+      border-radius: 0 8px 8px 0;
+      background: var(--amber-soft);
+    }
+    .limit-card h3 { margin: 0 0 6px; color: #6a3a10; font-size: 15px; }
+    .limit-card p { margin: 0; color: #75543a; font-size: 13px; }
+
+    .glossary {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .term {
+      padding: 15px 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+    }
+    .term b {
+      display: block;
+      color: var(--navy);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .term span { color: var(--muted); font-size: 12.5px; }
+
+    .footer {
+      padding: 30px 0 42px;
+      color: var(--faint);
+      font-size: 12px;
+      text-align: center;
+    }
+    .back-top {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 80;
+      width: 38px;
+      height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      color: var(--navy);
+      background: white;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .back-top.show { opacity: 1; pointer-events: auto; }
+
+    @media (max-width: 980px) {
+      .hero-grid { grid-template-columns: 1fr; }
+      .hero-map { min-height: auto; }
+      .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .agent-grid, .engineering-grid { grid-template-columns: 1fr 1fr; }
+      .feature-strip { grid-template-columns: 1fr 1fr; }
+      .demo-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .glossary { grid-template-columns: 1fr 1fr; }
+    }
+
+    @media (max-width: 700px) {
+      .topbar-inner { padding: 0 14px; gap: 10px; }
+      .brand span:last-child { display: none; }
+      .nav { gap: 0; }
+      .nav a { padding: 6px 8px; font-size: 12px; }
+      .print-btn { padding: 6px 8px; }
+      .wrap { padding: 0 15px; }
+      section { padding: 52px 0; }
+      h1 { font-size: 38px; }
+      .hero { padding-top: 42px; }
+      .hero-lead { font-size: 16px; }
+      .hero-map { padding: 18px; }
+      .map-row { grid-template-columns: 1fr; }
+      .map-arrow { transform: rotate(90deg); }
+      .map-tools { grid-template-columns: 1fr; }
+      .card-grid, .agent-grid, .mode-grid, .engineering-grid,
+      .split-note, .limitations, .glossary { grid-template-columns: 1fr; }
+      .architecture { padding: 16px; }
+      .arch-layer { grid-template-columns: 1fr; gap: 8px; }
+      .feature-strip { grid-template-columns: 1fr; }
+      .demo-steps { grid-template-columns: 1fr 1fr; }
+      .timeline { margin-left: 8px; padding-left: 30px; }
+      .timeline-step::before { left: -42px; }
+      .tab-list { overflow-x: auto; }
+      .tab-btn { flex: none; }
+      .tab-panel { padding: 18px; }
+    }
+
+    @media print {
+      body { background: white; }
+      .topbar, .back-top, .reading-progress, .pitch-actions { display: none !important; }
+      .hero, section { padding: 30px 0; }
+      section { break-inside: avoid; }
+      details.qa { break-inside: avoid; }
+      details.qa > .qa-answer { display: block; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="reading-progress" id="readingProgress" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overview" aria-label="返回页面顶部">
+        <span class="brand-mark">SR</span>
+        <span>SRE On-Call Agent</span>
+      </a>
+      <nav class="nav" aria-label="页面目录">
+        <a href="#overview">一分钟理解</a>
+        <a href="#architecture">架构</a>
+        <a href="#journey">告警旅程</a>
+        <a href="#agents">三个 Agent</a>
+        <a href="#data-sources">指标与日志</a>
+        <a href="#engineering">工程化</a>
+        <a href="#interview">面试讲法</a>
+        <a href="#limits">项目边界</a>
+      </nav>
+      <button class="print-btn" id="printBtn" type="button">打印 / PDF</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" id="overview">
+      <div class="wrap">
+        <div class="hero-grid">
+          <div>
+            <div class="eyebrow">Interview explainer · beginner friendly</div>
+            <h1>凌晨三点，谁替值班工程师先看一眼？</h1>
+            <p class="hero-lead">
+              这个项目不是一个“会聊天的机器人”。它是一套
+              <strong>告警调查控制面</strong>：收到告警后，先整理线索，再用工具查指标和日志，
+              最后把证据整理成一份可以阅读、下载和复盘的事故报告。
+            </p>
+            <div class="tag-row">
+              <span class="tag"><b>3</b> 个 Agent 阶段</span>
+              <span class="tag"><b>2</b> 类真实数据源</span>
+              <span class="tag"><b>SSE</b> 实时进度</span>
+              <span class="tag"><b>MySQL</b> 历史报告</span>
+              <span class="tag"><b>Docker + K8s</b> 可部署</span>
+            </div>
+          </div>
+
+          <div class="hero-map" aria-label="项目核心数据流示意图">
+            <div class="map-label">01 · 发现问题</div>
+            <div class="map-row">
+              <div class="map-node source"><b>Prometheus 告警</b><span>指标超过阈值</span></div>
+              <div class="map-arrow">→</div>
+              <div class="map-node source"><b>Alertmanager</b><span>通知分发给应用</span></div>
+            </div>
+            <div class="map-label">02 · 开始调查</div>
+            <div class="map-row">
+              <div class="map-node api"><b>FastAPI</b><span>校验、去重、保存告警</span></div>
+              <div class="map-arrow">→</div>
+              <div class="map-node agent"><b>Agent Pipeline</b><span>规划 → 调查 → 复盘</span></div>
+            </div>
+            <div class="map-wide">
+              <b>Agent 不是凭空猜：</b>它通过工具取证，再把“查到什么”和“没查到什么”分开记录。
+            </div>
+            <div class="map-tools">
+              <div class="map-tool">指标<br><b>Prometheus</b></div>
+              <div class="map-tool">日志<br><b>Elasticsearch</b></div>
+              <div class="map-tool">处置手册<br><b>Runbook</b></div>
+            </div>
+            <div class="map-label">03 · 留下结果</div>
+            <div class="map-row">
+              <div class="map-node data"><b>MySQL</b><span>告警、证据、报告</span></div>
+              <div class="map-arrow">→</div>
+              <div class="map-node api"><b>Web 页面</b><span>标签页、筛选、下载</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="one-line">
+          <b>一句话版本：</b>Prometheus 像生命体征仪，ELK 像病历库，Alertmanager 是报警铃，
+          Agent 是值班助手。助手先列检查清单，再查数据和日志，最后写一份有证据、有缺口的复盘报告。
+        </div>
+      </div>
+    </section>
+
+    <section id="mental-model">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Mental model</div>
+          <h2>先不用记技术名，把它想成医院急诊</h2>
+          <p class="section-lead">每个组件只做一件清楚的事。先把角色认出来，后面再看接口和代码会容易很多。</p>
+        </div>
+        <div class="card-grid">
+          <article class="info-card red">
+            <span class="code-badge">AM</span>
+            <h3>Alertmanager：报警铃</h3>
+            <p>接收 Prometheus 的报警，负责通知谁、什么时候通知，并把告警推送给应用。</p>
+            <div class="plain">它只负责“报信”，不负责解释原因。</div>
+          </article>
+          <article class="info-card amber">
+            <span class="code-badge">PR</span>
+            <h3>Prometheus：生命体征仪</h3>
+            <p>持续记录 CPU、延迟、错误率、连接池数量等数字，可以查询一段时间内的变化趋势。</p>
+            <div class="plain">它回答：数值有没有异常？什么时候开始异常？</div>
+          </article>
+          <article class="info-card teal">
+            <span class="code-badge">ELK</span>
+            <h3>Elasticsearch：病历库</h3>
+            <p>保存应用日志，可以按服务、环境、级别和时间搜索具体报错内容。</p>
+            <div class="plain">它回答：系统当时到底说了什么？</div>
+          </article>
+          <article class="info-card blue">
+            <span class="code-badge">AI</span>
+            <h3>Agent：值班助手</h3>
+            <p>根据告警生成调查计划，调用查询工具，再根据证据写根因分析和建议。</p>
+            <div class="plain">它不是数据库，也不是自动修复器，而是一个有工具的调查流程。</div>
+          </article>
+          <article class="info-card teal">
+            <span class="code-badge">RB</span>
+            <h3>Runbook：诊疗手册</h3>
+            <p>保存团队已经验证过的排查和处置步骤，例如检查连接池、查看慢查询。</p>
+            <div class="plain">它让模型不至于只凭常识给建议。</div>
+          </article>
+          <article class="info-card amber">
+            <span class="code-badge">DB</span>
+            <h3>MySQL：档案柜</h3>
+            <p>保存用户、登录凭据、原始告警、调查结果和历史报告。</p>
+            <div class="plain">页面刷新或进程重启后，报告仍然能找到。</div>
+          </article>
+          <article class="info-card violet">
+            <span class="code-badge">SSE</span>
+            <h3>SSE：诊室直播屏</h3>
+            <p>服务器持续把 Agent 的思考、动作、观察和报告进度推送给浏览器。</p>
+            <div class="plain">只需要服务器向页面单向推送，所以比 WebSocket 更简单。</div>
+          </article>
+          <article class="info-card blue">
+            <span class="code-badge">GF</span>
+            <h3>Grafana：护士站大屏</h3>
+            <p>把 Prometheus 中的请求量、延迟、错误率和调查状态画成图表。</p>
+            <div class="plain">它帮助人快速观察系统健康，不参与 RCA 推理。</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Architecture</div>
+          <h2>一张图看清系统怎样连接</h2>
+          <p class="section-lead">从外到内分为访问层、应用层、数据与外部依赖层。注意：Agent 查询外部数据源，但不会运行或重启业务服务。</p>
+        </div>
+        <div class="architecture">
+          <div class="arch-layer">
+            <div class="arch-label">入口层</div>
+            <div class="arch-nodes">
+              <div class="arch-node red"><b>浏览器</b><span>登录、发起调查、查看报告</span></div>
+              <div class="arch-node red"><b>Alertmanager</b><span>自动把 firing 告警推给 Webhook</span></div>
+            </div>
+          </div>
+          <div class="arch-layer">
+            <div class="arch-label">应用层</div>
+            <div class="arch-nodes">
+              <div class="arch-node"><b>FastAPI</b><span>认证、API、Webhook、SSE</span></div>
+              <div class="arch-node teal"><b>三阶段 Agent</b><span>规划、调查、复盘</span></div>
+              <div class="arch-node violet"><b>工具适配层</b><span>统一请求、状态和证据格式</span></div>
+            </div>
+          </div>
+          <div class="arch-layer">
+            <div class="arch-label">数据与依赖</div>
+            <div class="arch-nodes">
+              <div class="arch-node teal"><b>Prometheus</b><span>query_range 查指标趋势</span></div>
+              <div class="arch-node teal"><b>Elasticsearch</b><span>_search 查真实日志</span></div>
+              <div class="arch-node amber"><b>MySQL</b><span>用户、告警、报告、审计</span></div>
+              <div class="arch-node violet"><b>LLM</b><span>规划、推理、生成 Markdown</span></div>
+              <div class="arch-node"><b>Runbook</b><span>团队已验证的处置步骤</span></div>
+            </div>
+          </div>
+          <div class="data-flow">
+            Alertmanager → FastAPI → 告警落库 → Triage → Investigation → Evidence → Postmortem → MySQL → 标签页报告
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="journey">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Alert journey</div>
+          <h2>一条告警进入系统后，具体发生了什么</h2>
+          <p class="section-lead">这是面试时最值得先讲清楚的流程。不要一上来讲框架名，先讲事情怎么从“报警”走到“报告”。</p>
+        </div>
+        <div class="timeline">
+          <article class="timeline-step" data-step="1">
+            <h3>Prometheus 发现指标超过阈值</h3>
+            <p>例如 checkout-service 的数据库连接池使用量超过 8。Prometheus 只知道“数字异常”，还不知道原因。</p>
+          </article>
+          <article class="timeline-step" data-step="2">
+            <h3>Alertmanager 发送 Webhook</h3>
+            <p>应用先验证共享 Token，再用告警指纹和 <span class="inline-code">startsAt</span> 判断是否重复，避免同一条告警重复启动调查。</p>
+          </article>
+          <article class="timeline-step" data-step="3">
+            <h3>先保存告警，再调查</h3>
+            <p>原始 Payload、标准化后的服务/环境/集群、trace ID 和处理状态写入 <span class="inline-code">alert_events</span>。这样即使后续失败，也有审计记录。</p>
+          </article>
+          <article class="timeline-step" data-step="4">
+            <h3>Triage Agent 生成检查清单</h3>
+            <p>把“查什么日志、查什么指标、看哪份 Runbook”排成计划。它使用 Plan-and-Solve：先计划，再执行。</p>
+          </article>
+          <article class="timeline-step" data-step="5">
+            <h3>Investigation Agent 反复取证</h3>
+            <p>按 Thought → Action → Observation 循环调用工具。Prometheus 提供数字趋势，ELK 提供具体日志，Runbook 提供标准处置。</p>
+          </article>
+          <article class="timeline-step" data-step="6">
+            <h3>证据被分类，不是混在一起</h3>
+            <p>成功数据进入 Evidence，查不到内容进入 Data Gap，超时或权限错误进入 Tool Error。查不到日志不能说成“系统正常”。</p>
+          </article>
+          <article class="timeline-step" data-step="7">
+            <h3>Postmortem Agent 写报告并自检</h3>
+            <p>先写草稿，再按根因、时间线、行动项、5 Whys 等标准自评；分数不足就修订。最终报告写入 MySQL，并通过 SSE 显示在页面。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="agents">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Agent pipeline</div>
+          <h2>三个 Agent 不是三个人，而是三种思考步骤</h2>
+          <p class="section-lead">把一次调查拆成“先列计划、再查证据、最后复盘”。这样比一次性把告警丢给模型更容易控制，也更方便解释每一步做了什么。</p>
+        </div>
+        <div class="agent-grid">
+          <article class="agent-card">
+            <div class="agent-step">Stage 01</div>
+            <h3>Triage · 分诊</h3>
+            <div class="agent-paradigm">Plan-and-Solve</div>
+            <p>先理解告警，再生成 4-6 个调查步骤。计划不是结论，只是一张待执行的检查清单。</p>
+            <ul>
+              <li>服务是什么、严重级别是什么</li>
+              <li>应该先查日志还是指标</li>
+              <li>哪份 Runbook 最相关</li>
+            </ul>
+            <div class="agent-quote">面试说法：先计划后行动，降低模型乱查、漏查的概率。</div>
+          </article>
+          <article class="agent-card">
+            <div class="agent-step">Stage 02</div>
+            <h3>Investigation · 调查</h3>
+            <div class="agent-paradigm">ReAct</div>
+            <p>边想边做：提出一个动作，执行工具，读取观察结果，再决定下一步。不会只靠一次模型回答定根因。</p>
+            <div class="react-loop">
+              <span class="loop-chip">Thought</span><span class="loop-arrow">→</span>
+              <span class="loop-chip">Action</span><span class="loop-arrow">→</span>
+              <span class="loop-chip">Observation</span>
+            </div>
+            <div class="agent-quote">工具调用受服务、环境、集群和时间窗口限制，模型不能随意跨环境查询。</div>
+          </article>
+          <article class="agent-card">
+            <div class="agent-step">Stage 03</div>
+            <h3>Postmortem · 复盘</h3>
+            <div class="agent-paradigm">Reflection</div>
+            <p>不只生成第一版报告，还要用质量标准检查它：根因是否具体、时间线是否完整、行动项是否可执行。</p>
+            <ul>
+              <li>Draft：先生成草稿</li>
+              <li>Critique：自评并找问题</li>
+              <li>Revise：根据反馈修订</li>
+            </ul>
+            <div class="agent-quote">面试说法：Reflection 让模型从“写完就算”变成“写完后检查”。</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="data-sources">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Data sources</div>
+          <h2>指标看趋势，日志看细节</h2>
+          <p class="section-lead">Prometheus 和 ELK 不是重复关系。一个用数字描述变化，一个用文本解释发生了什么。</p>
+        </div>
+        <div class="mode-grid">
+          <article class="mode-card">
+            <span class="mode-pill">PROMETHEUS · 指标</span>
+            <h3>数值什么时候开始不对？</h3>
+            <p>应用通过 <span class="inline-code">query_range</span> 查询告警时间前后的时序数据，例如连接池数量、P95 延迟、错误率。</p>
+            <ul>
+              <li>固定 service / environment / cluster</li>
+              <li>自动控制时间窗口和点数</li>
+              <li>成功、无数据、超时分别记录</li>
+            </ul>
+          </article>
+          <article class="mode-card live">
+            <span class="mode-pill">ELASTICSEARCH · 日志</span>
+            <h3>故障发生时系统说了什么？</h3>
+            <p>应用通过 <span class="inline-code">_search</span> 在指定服务、环境和时间范围里搜索日志，再提取级别、Pod、异常堆栈。</p>
+            <ul>
+              <li>结构化 bool filter，避免跨环境查询</li>
+              <li>限制条数和字符数</li>
+              <li>Token、密码、Cookie 等先脱敏</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="split-note">
+          <div class="note-box">
+            <h3>sample 模式：用来学习和演示</h3>
+            <p>使用仓库中的 JSON 故障样例，不需要真实 ELK 和内网权限，适合自动化测试、课堂演示和本地开发。</p>
+          </div>
+          <div class="note-box warm">
+            <h3>live 模式：用来连接真实环境</h3>
+            <p>通过 Prometheus 和 Elasticsearch 查询真实数据。生产环境强制 live，不允许在查询失败时偷偷回退到假数据。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="engineering">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Engineering</div>
+          <h2>面试加分点：除了 Agent，还做了哪些工程保障</h2>
+          <p class="section-lead">能演示“模型生成报告”只是起点。真正体现可靠性的是鉴权、幂等、错误分类、可观测性、报告管理和部署。</p>
+        </div>
+        <div class="engineering-grid">
+          <article class="engineer-card">
+            <h3>告警幂等：同一件事不重复做</h3>
+            <p>Alertmanager 指纹 + startsAt 形成去重键；正在调查或短时间内重复到达的告警会跳过。</p>
+            <div class="why">为什么要讲：重复告警容易触发模型重复调用和重复报告。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>证据分层：不知道就说不知道</h3>
+            <p>Evidence、Data Gap、Tool Error 三种状态分开记录，避免把查询失败误写成“没有异常”。</p>
+            <div class="why">为什么要讲：这是降低幻觉、提高 RCA 可信度的关键。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>查询安全：只查该查的范围</h3>
+            <p>工具从告警解析 service、environment、cluster 和时间窗口，模型不能随意修改查询范围。</p>
+            <div class="why">为什么要讲：多环境生产系统最怕跨服务、跨租户误查。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>失败可解释：超时不等于没日志</h3>
+            <p>数据源请求有连接超时、读取超时、重试和熔断；错误分为认证、限流、服务端和网络错误。</p>
+            <div class="why">为什么要讲：运维场景里“查不到”和“查失败”含义完全不同。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>可观测性：系统自己也能被观察</h3>
+            <p>暴露 HTTP、告警、调查和数据源查询指标，并用 trace ID 串起 Webhook、Agent、查询和报告。</p>
+            <div class="why">为什么要讲：AI 系统也需要传统 SRE 指标，而不只是模型输出。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>报告体验：结果要能被使用</h3>
+            <p>报告支持标签页、来源筛选、批量删除和 Markdown 下载；长报告有独立滚动区域。</p>
+            <div class="why">为什么要讲：能生成只是一半，能查找、比较和带走结果才是完整产品。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>认证与权限：不同用户看不同报告</h3>
+            <p>密码和安全答案加盐哈希，Token 只存摘要；个人报告隔离，系统报告作为共享报告管理。</p>
+            <div class="why">为什么要讲：事故报告可能包含敏感信息，不能只靠前端隐藏。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>SSE：长任务需要实时反馈</h3>
+            <p>调查可能持续几十秒，页面通过 SSE 实时显示阶段、计划、动作、观察和报告进度。</p>
+            <div class="why">为什么要讲：长任务没有进度反馈时，用户会误以为系统卡死。</div>
+          </article>
+          <article class="engineer-card">
+            <h3>部署：从代码到可运行环境</h3>
+            <p>Docker Compose 覆盖应用、MySQL、Prometheus、Alertmanager、ELK 和 Grafana；Kubernetes 提供探针、资源限制和 PVC。</p>
+            <div class="why">为什么要讲：项目不是只在本机跑通的脚本，而是包含部署与验证的工程基线。</div>
+          </article>
+        </div>
+        <div class="feature-strip">
+          <div class="feature-cell"><b>标签页</b><span>多个报告不再上下堆叠</span></div>
+          <div class="feature-cell"><b>来源筛选</b><span>全部 / 我的 / 系统</span></div>
+          <div class="feature-cell"><b>批量删除</b><span>个人与系统共享报告</span></div>
+          <div class="feature-cell"><b>Markdown 下载</b><span>把 RCA 带到本地</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="interview">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Interview scripts</div>
+          <h2>真正面试时，照着这三段讲</h2>
+          <p class="section-lead">先讲人话，再讲架构，最后主动说边界。不要一开始就背技术堆栈。</p>
+        </div>
+        <div class="pitch-shell">
+          <div class="tab-list" role="tablist" aria-label="面试讲稿">
+            <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="pitch30">30 秒版本</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="pitch90">90 秒版本</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="pitchDeep">深入技术版</button>
+          </div>
+          <div class="tab-panel active" id="pitch30" role="tabpanel">
+            <p class="pitch-text">我做的是一套 AI SRE 值班平台。Alertmanager 收到指标告警后，会推送给 FastAPI。系统先校验和去重，再把原始告警落库，然后执行三阶段 Agent：先制定调查计划，再调用 Prometheus 和 Elasticsearch 取证，最后生成并自检 RCA 报告。报告保存到 MySQL，前端通过 SSE 实时显示过程，并支持标签页查看、筛选、批量删除和下载。</p>
+            <div class="pitch-actions"><button class="action-btn copy-pitch" data-target="pitch30" type="button">复制这段</button><span class="copy-status"></span></div>
+          </div>
+          <div class="tab-panel" id="pitch90" role="tabpanel">
+            <p class="pitch-text">这个项目解决的是值班时的“信息收集负担”。告警本身只告诉你某个指标异常，但工程师还要查指标趋势、日志、Runbook，最后回忆时间线写报告。
+
+我把它设计成 Plan-and-Solve、ReAct、Reflection 三个阶段。分诊 Agent 先列调查清单；调查 Agent 调用 Prometheus query_range、Elasticsearch search 和 Runbook 工具，所有查询都绑定服务、环境、集群和时间窗口；复盘 Agent 先生成报告，再按根因、时间线、行动项等标准自评和修订。
+
+工程上，我增加了 Alertmanager 去重、原始告警落库、SSE 实时推送、trace ID、结构化 Evidence、无数据和查询失败分类、超时重试熔断、日志脱敏、MySQL 报告管理，以及 Docker 和 Kubernetes 部署。这样不仅演示了 Agent 范式，也能解释错误、追踪证据和保存结果。</p>
+            <div class="pitch-actions"><button class="action-btn copy-pitch" data-target="pitch90" type="button">复制这段</button><span class="copy-status"></span></div>
+          </div>
+          <div class="tab-panel" id="pitchDeep" role="tabpanel">
+            <p class="pitch-text">深入技术实现时，我会从告警入口开始讲。Alertmanager Webhook 带 Token 进入 FastAPI，系统合并公共标签和单条标签，严格校验 service、environment、metric 和 startsAt。fingerprint 与 startsAt 组成去重键，原始 Payload 和标准化上下文写入 alert_events，再启动后台线程。
+
+调查工具采用统一契约。MetricQueryRequest 和 LogQueryRequest 都带服务、环境、集群、时间范围和 trace ID。Prometheus 使用 query_range，并根据时间跨度动态调整 step，限制序列数和点数。ELK 使用 bool filter 先锁定服务和环境，再做文本和级别筛选。成功结果进入 evidence，无数据进入 data_gaps，认证、限流或超时进入 tool_errors。
+
+Agent 层使用三阶段流水线，前端使用 SSE 而不是 WebSocket，因为只需要服务端单向推送。认证使用 HttpOnly Cookie 支持 SSE。报告持久化到 MySQL，并支持个人与系统报告、分页、标签页、多选删除和 Markdown 下载。
+
+最后我会主动说明限制：告警去重和 SSE 运行状态仍在进程内，所以当前保持单副本；下一步要用 Redis 和工作队列支持多副本。项目定位是调查辅助，不会自动执行危险修复。</p>
+            <div class="pitch-actions"><button class="action-btn copy-pitch" data-target="pitchDeep" type="button">复制这段</button><span class="copy-status"></span></div>
+          </div>
+        </div>
+
+        <div class="qa-list">
+          <details class="qa">
+            <summary>这不就是调用了一下大模型吗？</summary>
+            <div class="qa-answer">不是。模型只是推理和写作的一部分。项目还实现了告警接入、幂等、上下文映射、Prometheus/ELK 查询、证据分类、超时重试、报告持久化、用户鉴权和前端交互。模型看到的是工具返回的真实证据，不是一段凭空输入的提示词。</div>
+          </details>
+          <details class="qa">
+            <summary>怎么降低大模型胡说八道？</summary>
+            <div class="qa-answer">第一，查询范围由告警上下文决定，模型不能随意跨环境；第二，工具结果区分 success、no_data 和 error；第三，报告提示词要求只把已确认证据当根因依据；第四，生成后还会经过 Reflection 自评和修订。它不能彻底消除幻觉，但能让证据链和不确定性更清楚。</div>
+          </details>
+          <details class="qa">
+            <summary>为什么 Prometheus 和 ELK 都要接？</summary>
+            <div class="qa-answer">Prometheus 擅长回答“什么时候开始异常、变化幅度多大”，日志适合回答“具体报了什么错、哪个 Pod、有没有异常堆栈”。只看指标不知道细节，只看日志又容易淹没在海量文本里，两者组合更接近真实排障。</div>
+          </details>
+          <details class="qa">
+            <summary>为什么使用 SSE，不用 WebSocket？</summary>
+            <div class="qa-answer">调查进度只需要服务器向浏览器单向推送，不需要双向实时通信。SSE 基于普通 HTTP，部署和调试更简单，也容易经过 Ingress。项目先把登录 Token 转成 HttpOnly Cookie，再让 EventSource 使用 Cookie 鉴权。</div>
+          </details>
+          <details class="qa">
+            <summary>重复告警会重复调用模型吗？</summary>
+            <div class="qa-answer">会先去重。用 Alertmanager fingerprint 加 startsAt 生成 dedup key，正在执行或时间窗口内已处理的告警会直接跳过。当前状态保存在进程内，所以多副本时需要迁移到 Redis。</div>
+          </details>
+          <details class="qa">
+            <summary>系统最终没有找到根因怎么办？</summary>
+            <div class="qa-answer">报告会明确写“未确认”，并列出已确认证据、数据缺口和工具错误。比如 Prometheus 有异常趋势但日志查不到，不能据此宣称服务正常，也不能强行编造一个根因。这是项目可靠性设计的一部分。</div>
+          </details>
+          <details class="qa">
+            <summary>为什么现在不能直接扩成多个应用副本？</summary>
+            <div class="qa-answer">告警去重、运行状态和 SSE 订阅者保存在进程内存。多副本会导致重复调查或事件只在一个 Pod 上可见。正确顺序是先把共享状态迁移到 Redis，再把长任务放入工作队列，并为 MySQL 做高可用。</div>
+          </details>
+          <details class="qa">
+            <summary>数据库存了哪些关键数据？</summary>
+            <div class="qa-answer">users 保存用户和加盐哈希；tokens 保存 Token 摘要；alert_events 保存原始告警、标准化上下文、trace ID 和处理状态；reports 保存完整调查结果和 Markdown 报告。个人报告隔离，系统报告作为共享报告管理。</div>
+          </details>
+          <details class="qa">
+            <summary>这个项目最难或最有价值的点是什么？</summary>
+            <div class="qa-answer">不是让模型生成一段文字，而是让这条链路可控：告警能去重、数据查询有边界、证据和失败分开、报告失败不会立刻丢结果、每一步有 trace ID，并且最终能通过页面查看和管理。这些工程约束让 Agent 更像真实系统，而不是聊天 Demo。</div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Demo flow</div>
+          <h2>面试现场演示，按这个顺序最稳</h2>
+          <p class="section-lead">先展示结果，再解释原理。不要一开始就打开几十个代码文件。</p>
+        </div>
+        <div class="demo-steps">
+          <article class="demo-step"><h3>登录</h3><p>说明用户认证、个人报告隔离和 HttpOnly Cookie。</p></article>
+          <article class="demo-step"><h3>启动样例调查</h3><p>选择 db_pool_exhaustion，观察阶段、计划、动作和观察实时出现。</p></article>
+          <article class="demo-step"><h3>解释证据</h3><p>指出指标趋势、日志内容、Data Gap 和 Tool Error 的区别。</p></article>
+          <article class="demo-step"><h3>打开历史报告</h3><p>展示来源筛选、多标签页切换、批量删除和 Markdown 下载。</p></article>
+          <article class="demo-step"><h3>最后说架构</h3><p>用告警旅程串起 FastAPI、Agent、Prometheus、ELK、MySQL 和 SSE。</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="limits">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Boundaries</div>
+          <h2>主动说清楚边界，比把项目吹成“生产级”可信</h2>
+          <p class="section-lead">面试官通常更看重你是否知道系统哪里还不适合生产，而不是你是否把所有词都说成完成态。</p>
+        </div>
+        <div class="limitations">
+          <article class="limit-card"><h3>状态仍在进程内</h3><p>告警去重、调查运行状态和 SSE 订阅者没有共享存储，因此当前保持单应用副本。</p></article>
+          <article class="limit-card"><h3>MySQL 不是高可用集群</h3><p>当前是单实例部署，适合演示和内部环境；生产需要主从、备份、故障切换和容量规划。</p></article>
+          <article class="limit-card"><h3>定位是调查辅助</h3><p>不会自动执行重启、扩容、改库等高风险操作。修复动作仍应经过 Runbook、权限和人工审批。</p></article>
+          <article class="limit-card"><h3>真实日志采集不在项目内</h3><p>项目负责查询 ELK；业务集群仍需 Filebeat、Logstash、Elastic Agent 等组件把日志送入 Elasticsearch。</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="glossary">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Glossary</div>
+          <h2>面试前快速扫一遍术语</h2>
+        </div>
+        <div class="glossary">
+          <div class="term"><b>Webhook</b><span>一个系统主动向另一个 URL 发消息，类似“有事我来通知你”。</span></div>
+          <div class="term"><b>RCA</b><span>Root Cause Analysis，根因分析。重点是解释为什么发生，不只是描述现象。</span></div>
+          <div class="term"><b>ReAct</b><span>Reason + Act，模型先思考、再动作、读取观察，然后继续下一轮。</span></div>
+          <div class="term"><b>Plan-and-Solve</b><span>先把问题拆成计划，再按步骤解决，减少遗漏和乱试。</span></div>
+          <div class="term"><b>Reflection</b><span>模型生成结果后自我评审并修改，类似“写完再检查一遍”。</span></div>
+          <div class="term"><b>Idempotency</b><span>同一请求重复到来时不会重复产生副作用，这里是重复告警不重复调查。</span></div>
+          <div class="term"><b>PromQL</b><span>Prometheus 的查询语言，用来筛选指标和计算趋势。</span></div>
+          <div class="term"><b>Trace ID</b><span>一次调查的关联编号，用来把告警、查询、证据和报告串起来。</span></div>
+          <div class="term"><b>SSE</b><span>Server-Sent Events，服务器通过 HTTP 持续向浏览器推送文本事件。</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <button class="back-top" id="backTop" type="button" aria-label="返回顶部">↑</button>
+  <footer class="footer">
+    <div class="wrap">SRE On-Call Agent · 面试讲解版 · 可离线打开</div>
+  </footer>
+
+  <script>
+    const progress = document.querySelector("#readingProgress");
+    const backTop = document.querySelector("#backTop");
+    const navLinks = [...document.querySelectorAll(".nav a")];
+    const sections = [...document.querySelectorAll("main section[id]")];
+
+    function updateProgress() {
+      const scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      const ratio = scrollable > 0 ? window.scrollY / scrollable : 0;
+      progress.style.width = `${Math.min(100, Math.max(0, ratio * 100))}%`;
+      backTop.classList.toggle("show", window.scrollY > 600);
+    }
+
+    window.addEventListener("scroll", updateProgress, { passive: true });
+    updateProgress();
+
+    backTop.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    document.querySelector("#printBtn").addEventListener("click", () => window.print());
+
+    const sectionObserver = new IntersectionObserver((entries) => {
+      const visible = entries
+        .filter((entry) => entry.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (!visible) return;
+      navLinks.forEach((link) => {
+        link.classList.toggle("active", link.getAttribute("href") === `#${visible.target.id}`);
+      });
+    }, { rootMargin: "-20% 0px -65% 0px", threshold: [0.1, 0.35, 0.7] });
+
+    sections.forEach((section) => sectionObserver.observe(section));
+
+    document.querySelectorAll(".tab-btn").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((item) => {
+          const active = item === button;
+          item.classList.toggle("active", active);
+          item.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        document.querySelectorAll(".tab-panel").forEach((panel) => {
+          panel.classList.toggle("active", panel.id === button.dataset.tab);
+        });
+      });
+    });
+
+    document.querySelectorAll(".copy-pitch").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const panel = document.getElementById(button.dataset.target);
+        const text = panel.querySelector(".pitch-text").textContent.trim();
+        const status = panel.querySelector(".copy-status");
+        try {
+          await navigator.clipboard.writeText(text);
+          status.textContent = "已复制";
+        } catch (_) {
+          status.textContent = "浏览器未允许复制，请手动选择";
+        }
+        setTimeout(() => { status.textContent = ""; }, 1800);
+      });
+    });
+  </script>
+</body>
+</html>

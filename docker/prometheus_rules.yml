@@ -76,6 +76,10 @@ groups:
           threshold: "0"
           unit: "failures"
 
+      # These three rules stay enabled. demo-exporter now keeps all services
+      # at baseline by default and only produces anomalies after an explicit
+      # POST /control/inject, so alerts fire only on a manual trigger.
+
       - alert: DBConnectionPoolSaturation
         expr: db_pool_active_connections{service="checkout-service"} > 8
         for: 30s
