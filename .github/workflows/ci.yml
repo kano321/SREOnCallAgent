@@ -76,12 +76,35 @@ jobs:
           docker compose up -d elasticsearch
           docker compose run --rm elk-seed
           docker compose up -d --no-deps demo-exporter prometheus
+
+          # /ready only means Prometheus itself is up -- it does NOT mean it
+          # has scraped demo-exporter yet. The tests query a 5-minute window
+          # immediately, so a 2-second-old Prometheus returns no_data. Wait
+          # for a real sample of the exact series the tests use.
           for attempt in $(seq 1 60); do
             if curl -fsS http://localhost:9090/-/ready >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+
+          QUERY='db_pool_active_connections{service="checkout-service",environment="development",cluster="local"}'
+          for attempt in $(seq 1 60); do
+            count=$(curl -fsS --get --data-urlencode "query=$QUERY" \
+              http://localhost:9090/api/v1/query 2>/dev/null \
+              | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data",{}).get("result",[])))' 2>/dev/null \
+              || echo 0)
+            if [ "$count" -ge 1 ] 2>/dev/null; then
+              echo "demo-exporter sample available after $attempt attempt(s)"
+              # One more scrape interval so query_range has several points.
+              sleep 6
               exit 0
             fi
             sleep 2
           done
+
+          echo "Prometheus never scraped a demo-exporter sample"
+          docker compose logs prometheus demo-exporter
           exit 1
 
       - name: Run integration tests
