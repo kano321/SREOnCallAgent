@@ -188,3 +188,107 @@ $env:ELK_URL="http://localhost:9201"
 - 采集限制：默认最多 20 个监听端口、Top 10 进程（可通过 `HOST_INVENTORY_MAX_PORTS`、`HOST_INVENTORY_MAX_PROCESSES`、`HOST_INVENTORY_INTERVAL_SECONDS` 调整）；不采集完整命令行，避免密钥通过 label 泄露；`host_check` 对这两项使用更大的 `max_series=50` 与 `render_text(max_items=50)`。
 - 未启动该 profile 或 Prometheus 无对应样本时，`host_check` 在 `live` 模式下稳定返回 `NO_DATA` 并给出启用说明，**不会回退到 fixture 数据**。
 - 可通过 `HOST_CHECK_ALLOWED_INSTANCES` 限制允许查询的 `instance` 标签白名单。
+
+## 扩展新告警类型（不修改 Agent 代码）
+
+Agent 的推理逻辑（`TRIAGE_PROMPT`、`REACT_PROMPT`、`PostmortemAgent`）**没有按告警名硬编码分支**，任何告警进来都用同一套 5 个工具自由组合调查。但 `live` 模式是配置驱动的：
+
+- 数据查询受 `config/data_sources.yaml` 约束（服务 / 指标 / 告警映射）；
+- 处置建议来自 `data/runbooks/<service>.yaml`；
+- 三态响应（`SUCCESS` / `NO_DATA` / `ERROR`）会把数据缺口与查询失败显式写进报告，不让模型编造根因。
+
+因此新增一类告警时，只需补 YAML 配置与 runbook，**不必改 Python 代码**。下面以新增 `queue-service` 的 `QueueDepthHigh` 为例。
+
+### 1. 补服务映射（`config/data_sources.yaml` → `services`）
+
+`resolve_incident_context()` 会先校验服务是否在映射表中；未映射的告警会以 `rejected_context` 落库并拒绝启动 Agent，报 `service 'xxx' is not mapped`。
+
+```yaml
+services:
+  queue-service:
+    environment: "${DEFAULT_ENVIRONMENT:-development}"
+    cluster: "${DEFAULT_CLUSTER:-local}"
+    namespace: queue
+    prometheus: default
+    elasticsearch: default
+```
+
+对应指标必须带 `service`、`environment`、`cluster` 标签，否则生成的 PromQL 选择器查不到数据（这也是环境隔离边界）。
+
+### 2. 补指标映射与告警映射（`metrics` / `alerts`）
+
+`metrics` 供 `metric_query` 按指标名查询，`alerts` 供告警名解析默认指标、查询窗口与日志关键词。两者缺一都会导致 `mapping_error: metric 'xxx' has no query mapping`（`live` 不回退 fixture）。
+
+```yaml
+metrics:
+  worker_queue_depth:
+    query: 'worker_queue_depth{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+
+alerts:
+  QueueDepthHigh:
+    metric: worker_queue_depth
+    metric_query: 'worker_queue_depth{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}'
+    log_text: 'queue full OR consumer lag OR timeout'
+    log_level: ERROR
+```
+
+`ALLOW_RAW_PROMQL=false` 时，Agent 只能使用映射里的固定模板，不能自行拼接 PromQL；如需自动切换服务/环境/租户，同样会被拒绝。
+
+### 3. 补 runbook（`data/runbooks/queue-service.yaml`）
+
+`runbook_lookup` 先按服务名找文件（找不到时做模糊匹配），再按 `procedures[].pattern` 做关键词子串匹配。
+
+```yaml
+service: queue-service
+runbook_version: "1.0"
+procedures:
+  - pattern: "QueueDepthHigh"
+    severity: P1
+    steps:
+      - "Check consumer lag and active worker count"
+      - "Inspect downstream DB and external API latency"
+      - "Scale workers temporarily, then fix the root cause"
+```
+
+注意：若没有任何 `pattern` 命中，`runbook_lookup` 目前会返回该服务的**全部 procedures**，可能夹带无关步骤，由 LLM 自行甄别；若连服务文件都没有，则返回 `No runbook found for service 'xxx'`，报告如实标注 `No runbook consulted.`，不会编造处置步骤。
+
+### 4. 补告警规则（仅当告警由本项目 Prometheus 产生）
+
+若告警来自外部 Alertmanager，跳过此步，直接把 webhook 指向 `http://app:8000/webhook/alert`（带 `X-Webhook-Token`）。若由本项目产生，在 `docker/prometheus_rules.yml` 追加规则，并确保 `labels` 中含 `service` / `environment` / `cluster` / `metric`：
+
+```yaml
+- alert: QueueDepthHigh
+  expr: worker_queue_depth{service="queue-service"} > 500
+  for: 30s
+  labels:
+    severity: P1
+    service: queue-service
+    environment: development
+    cluster: local
+    metric: worker_queue_depth
+  annotations:
+    summary: "Queue depth is too high"
+```
+
+### 5. 生效与验证
+
+```bash
+docker compose --profile node-exporter up -d --build app prometheus
+curl -sG http://127.0.0.1:9090/api/v1/query --data-urlencode \
+  'query=worker_queue_depth{service="queue-service"}' | jq '.data.result | length'
+```
+
+注入对应指标异常（或使用外部 webhook 推送该告警），然后核对 `alert_events`、`findings.evidence`、`findings.data_gaps`、`findings.tool_errors`：预期 `metric_query[worker_queue_depth]` 为 `[success]`，runbook 命中 `QueueDepthHigh` 的处置步骤。
+
+### 常见失败对照
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `service 'xxx' is not mapped`，`rejected_context` | 缺少 `services` 映射 | 补服务映射后重启 `app` |
+| `mapping_error: metric 'xxx' has no query mapping` | 缺少 `metrics` 或 `alerts` 映射 | 补 PromQL 模板；注意 `host_metrics` 只服务 `host_check` |
+| `host_check` 恒 `NO_DATA` | 未启动 `--profile node-exporter` 或时间窗口无样本 | 见「主机级指标映射」与部署手册 §5.2 |
+| `No runbook found for service 'xxx'` | 无对应 runbook 文件 | 新建 `data/runbooks/<service>.yaml`；报告会如实标注，不编造步骤 |
+| `log_search` 返回 `NO_DATA` | 日志索引无对应服务/时段数据 | 检查 ELK 字段映射与种子日志时间；如实标注为数据缺口 |

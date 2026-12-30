@@ -406,15 +406,30 @@ docker compose --profile node-exporter down -v
 | `host_check` 恒 `NO_DATA` | 未带 `--profile node-exporter`，或 Prometheus 尚未抓到 `node_*` 样本；按 5.2 检查 targets |
 | Rocky 上 `node-exporter` / `host-inventory` 读不到 `/host/proc` | SELinux Enforcing 拦截；按 §1B 执行 `sudo setenforce 0`（不要给 `/` 挂载加 `:z`） |
 | `check.sh` 报 `\r: not found` | Windows 传入的 CRLF；执行第 2 节的 `sed -i 's/\r$//'` |
+| `service 'xxx' is not mapped` / `mapping_error` | 新服务或新指标未登记；按 §9 补 YAML 映射后重启 `app` |
 | 从外网访问不到页面 | 检查虚拟机 IP、ufw / firewalld 防火墙和云/VMware 网络模式 |
 
 ---
 
-## 9. 最终验收打勾清单
+## 9. 新增告警类型（扩展新服务 / 新指标）
 
-- [ ] `docker compose --profile node-exporter ps` 全部 healthy，`elk-seed` Exited (0)
-- [ ] `/health`、`/ready` 返回正常，`/metrics` 有应用指标
-- [ ] Prometheus targets 中 `app`、`demo-exporter`、`node-exporter` 全 UP
+Agent 的推理不挑告警类型，但 `live` 模式的数据查询与处置建议是配置驱动的。新增告警**不用改 Python 代码**，按下面 5 步补配置即可（完整示例与字段说明见 `docs/data-sources.md` 的「扩展新告警类型」）：
+
+1. **`config/data_sources.yaml` → `services`**：登记新服务的 `environment`、`cluster`、`namespace`、`prometheus`、`elasticsearch`。未登记会以 `rejected_context` 落库并拒绝启动 Agent（`service 'xxx' is not mapped`）。
+2. **`config/data_sources.yaml` → `metrics` 与 `alerts`**：补 PromQL 模板和告警名→默认指标/日志关键词映射。缺项时 `metric_query` 返回 `mapping_error`，`live` 不回退 fixture。
+3. **`data/runbooks/<service>.yaml`**：写 `procedures[].pattern` 与 `steps`；匹配不到时如实标注 `No runbook consulted.`，不编造处置步骤。
+4. **`docker/prometheus_rules.yml`**（仅当告警由本项目 Prometheus 产生）：新增规则，`labels` 必须带 `service`、`environment`、`cluster`、`metric`；外部 Alertmanager 推来的告警跳过此步。
+5. **生效与验证**：`docker compose --profile node-exporter up -d --build app prometheus`，再查 Prometheus 是否有对应样本、发起一次告警，核对 `alert_events` 与报告的 `findings.evidence` / `data_gaps` / `tool_errors`。
+
+> 说明：`host_metrics` 是给 `host_check` 用的固定主机检查项白名单，与告警类型无关；`network_diag`、`log_search` 不依赖服务映射（日志仍受服务/环境过滤）。
+
+---
+
+## 10. 最终验收打勾清单
+
+- [x] `docker compose --profile node-exporter ps` 全部 healthy，`elk-seed` Exited (0)
+- [x] `/health`、`/ready` 返回正常，`/metrics` 有应用指标
+- [x] Prometheus targets 中 `app`、`demo-exporter`、`node-exporter` 全 UP
 - [ ] Web 注册登录成功，`host_disk_full` 调查的 plan / SSE step / `findings.evidence` 均出现 `host_check`、`network_diag`
 - [ ] `host_check` live 返回 `[success] prometheus:default`（非 `NO_DATA`）
 - [ ] `node_listening_port` 与 `node_process_info` 指标有真实宿主机数据，`host_check[{"check":"listening_ports"}]` 与 `{"check":"processes"}` 返回端口清单和 Top 进程
