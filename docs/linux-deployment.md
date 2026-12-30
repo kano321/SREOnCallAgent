@@ -260,6 +260,16 @@ docker compose --profile node-exporter restart node-exporter prometheus
 | Grafana | `http://<虚拟机IP>:3000`（`admin/admin`） |
 | demo-exporter | `http://<虚拟机IP>:8001/metrics` |
 
+### 5.4 Grafana 主机硬件看板
+
+`docker/grafana/dashboards/sre-host-inventory.json` 由 Grafana file provisioning 自动加载（目录只读挂载），刷新页面后在「SRE On-Call」文件夹下选择 **SRE Host Inventory**，包含 8 个面板：
+
+- 4 个实时指标卡：CPU Load (1m)、Memory Usage、Disk Usage、Inode Usage（宿主机视角，阈值 75% 黄 / 90% 红）；
+- 2 个趋势图：CPU & Memory Trend、Disk & Inode Trend；
+- 2 个清单表：Host Listening Ports（`node_listening_port`）、Host Top Processes（`node_process_info`），由 `host-inventory` 采集器写入 textfile collector。
+
+**前提**：必须带 `--profile node-exporter` 启动（见 §5.1），否则该看板全为 `No data`——这是预期行为，说明主机采集器未启用。若启动 profile 后仍未出现看板，执行 `docker compose --profile node-exporter restart grafana` 让 provisioning 重新扫描目录。
+
 ---
 
 ## 6. 按 live 口径演示主链路
