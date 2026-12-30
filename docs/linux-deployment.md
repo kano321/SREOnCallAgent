@@ -357,6 +357,8 @@ docker compose exec mysql mysql -usre -psre_dev_password sre_agent \
 
 `processing_status=accepted` 表示 AI 调查仍在进行中；完成后变为 `completed`，失败变为 `failed` 并写入 `error_message`。若页面没弹卡片但状态已 `completed`，说明打开页面时调查已结束，去「历史报告」查看即可（历史事件不会重播）。
 
+对 `checkout` 故障，一份准确的报告应同时查询 `db_query_duration_p99_ms`、`db_pool_active_connections`、`request_queue_depth`、`http_request_duration_p99`，给出「DB 慢查询 → 连接池耗尽 → 请求排队 → P99 升高」的完整因果链，而不是只复述告警指标本身。`duration_seconds` 默认已设为 600 秒，保证 AI 调查期间故障仍在持续，能看到恢复对比。
+
 5. 测完清场：
 
 ```bash

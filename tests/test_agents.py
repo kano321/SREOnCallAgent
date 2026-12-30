@@ -40,6 +40,27 @@ def test_triage_parses_python_plan_and_emits():
     assert events == [{"type": "plan", "steps": plan}]
 
 
+def test_triage_injects_available_metrics_and_causal_guidance():
+    llm = FakeLLM(
+        [
+            """```python
+[{"tool": "metric_query", "query": "{\\"metric\\":\\"db_query_duration_p99_ms\\"}", "reason": "检查数据库耗时"}]
+```"""
+        ]
+    )
+    incident = pipeline.load_incident("db_pool_exhaustion")
+
+    TriageAgent(llm, verbose=False).run(incident)
+
+    prompt = llm.messages[0][0]["content"]
+    assert '"available_metrics"' in prompt
+    assert "db_query_duration_p99_ms" in prompt
+    assert "request_queue_depth" in prompt
+    assert "http_request_duration_p99" in prompt
+    assert "do NOT stop at the alert" in prompt
+    assert "causal chain" in prompt
+
+
 def test_triage_falls_back_when_model_output_is_invalid():
     llm = FakeLLM(["not a structured plan"])
     incident = pipeline.load_incident("db_pool_exhaustion")

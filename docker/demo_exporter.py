@@ -9,7 +9,7 @@ Control API:
   GET  /healthz
   GET  /metrics
   GET  /control            -> current fault state
-  POST /control/inject     -> {"service": "checkout-service", "profile": "checkout", "duration_seconds": 180}
+  POST /control/inject     -> {"service": "checkout-service", "profile": "checkout", "duration_seconds": 600}
   POST /control/reset      -> clear all injected faults
 
 Available profiles: checkout, auth, payment (defaults to a service's own profile).
@@ -25,7 +25,9 @@ from urllib.parse import urlparse
 
 
 RAMP_SECONDS = 10.0
-DEFAULT_DURATION_SECONDS = 180
+# Long enough to stay active while the full AI investigation runs (~6 min),
+# so the report can observe both fault ramp-up and recovery evidence.
+DEFAULT_DURATION_SECONDS = 600
 
 _lock = threading.Lock()
 _faults: dict[str, dict] = {}

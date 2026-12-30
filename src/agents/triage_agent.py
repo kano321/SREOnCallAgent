@@ -3,6 +3,11 @@ import json
 from typing import Callable, Dict, Any, List, Optional
 
 from src.core.llm_client import HelloAgentsLLM
+from src.datasources.config import (
+    DataSourceConfigError,
+    DataSourceSettings,
+    load_data_source_settings,
+)
 
 EventCallback = Optional[Callable[[Dict[str, Any]], None]]
 
@@ -12,7 +17,7 @@ Your job is to create a concise, ordered investigation plan from the alert detai
 
 Each plan step should be ONE specific investigation action using ONE of these tools:
 - log_search: search logs; query is JSON such as {{"text":"ERROR","level":"ERROR"}}
-- metric_query: query a mapped metric; query is JSON such as {{"metric":"latency_metric_name"}}
+- metric_query: query a mapped metric; query is JSON such as {{"metric":"db_query_duration_p99_ms"}}. The metric name MUST be one of `available_metrics` listed in the alert details.
 - host_check: read-only host health check (cpu_load, memory_usage, disk_usage, inode_usage, listening_ports, processes); query is JSON such as {{"check":"disk_usage"}}
 - network_diag: bounded network check (dns_lookup, tcp_connect, routes, listening_ports); query is JSON such as {{"action":"tcp_connect","target":"prometheus","port":9090}}
 - runbook_lookup: look up remediation steps by error pattern
@@ -20,6 +25,11 @@ Each plan step should be ONE specific investigation action using ONE of these to
 The tools automatically scope service, environment, cluster, time range, and
 data-source instance from the alert. Never invent those values, never emit raw
 PromQL, and never pass shell commands or targets outside the allowlist.
+
+For connection-pool, saturation, or latency alerts, do NOT stop at the alert
+metric itself. Select related downstream/root-cause metrics from
+`available_metrics` (such as DB query duration, request queue depth, and P99
+latency) so the causal chain can be proven from evidence, not assumed.
 
 Alert Details:
 {alert_json}
@@ -31,13 +41,14 @@ IMPORTANT: The "reason" field MUST be written in Simplified Chinese (简体中�
 
 Output ONLY the Python list, wrapped in ```python ... ```. No other text.
 
-Example:
+Example (for a connection-pool / latency alert):
 ```python
 [
   {{"tool": "log_search", "query": "{{\"text\":\"ERROR\",\"level\":\"ERROR\"}}", "reason": "查找所有错误级别日志，识别故障模式"}},
-  {{"tool": "metric_query", "query": "{{\"metric\":\"latency_metric_name\"}}", "reason": "量化延迟劣化趋势"}},
-  {{"tool": "host_check", "query": "{{\"check\":\"disk_usage\"}}", "reason": "排查主机磁盘使用率与容量瓶颈"}},
-  {{"tool": "network_diag", "query": "{{\"action\":\"tcp_connect\",\"target\":\"prometheus\",\"port\":9090}}", "reason": "验证内部依赖网络连通性与延迟"}},
+  {{"tool": "metric_query", "query": "{{\"metric\":\"db_query_duration_p99_ms\"}}", "reason": "检查数据库查询耗时是否异常升高，定位上游根因"}},
+  {{"tool": "metric_query", "query": "{{\"metric\":\"db_pool_active_connections\"}}", "reason": "量化数据库连接池占用情况"}},
+  {{"tool": "metric_query", "query": "{{\"metric\":\"request_queue_depth\"}}", "reason": "检查请求排队是否因连接等待而累积"}},
+  {{"tool": "metric_query", "query": "{{\"metric\":\"http_request_duration_p99\"}}", "reason": "量化对外 P99 延迟劣化"}},
   {{"tool": "runbook_lookup", "query": "high latency", "reason": "获取标准处置步骤"}}
 ]
 ```
@@ -52,10 +63,22 @@ class TriageAgent:
     a structured plan that the InvestigationAgent will execute step-by-step.
     """
 
-    def __init__(self, llm: HelloAgentsLLM, emit: EventCallback = None, verbose: bool = True):
+    def __init__(
+        self,
+        llm: HelloAgentsLLM,
+        emit: EventCallback = None,
+        verbose: bool = True,
+        settings: Optional[DataSourceSettings] = None,
+    ):
         self.llm = llm
         self.emit = emit
         self.verbose = verbose
+        if settings is None:
+            try:
+                settings = load_data_source_settings()
+            except DataSourceConfigError:
+                settings = None
+        self.settings = settings
 
     def log(self, *args: Any) -> None:
         """仅 verbose 模式下向控制台输出调试信息，避免污染服务日志/触发编码错误。"""
@@ -71,6 +94,9 @@ class TriageAgent:
             "severity": incident["severity"],
             "labels": incident.get("labels", {}),
             "alert": incident["alert"],
+            # Metric catalog from config/data_sources.yaml so the planner can
+            # follow the causal chain instead of only querying the alert metric.
+            "available_metrics": sorted(self.settings.metrics) if self.settings else [],
         }
         prompt = TRIAGE_PROMPT.format(alert_json=json.dumps(alert_summary, indent=2))
         messages = [{"role": "user", "content": prompt}]

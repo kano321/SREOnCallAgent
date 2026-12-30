@@ -330,13 +330,13 @@ def test_network_diag_live_missing_proc_net_returns_no_data(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "check,metric",
+    "check,metric,expected_max_series",
     [
-        ("listening_ports", "node_listening_port"),
-        ("processes", "node_process_info"),
+        ("listening_ports", "node_listening_port", 50),
+        ("processes", "node_process_info", 10),
     ],
 )
-def test_host_check_live_inventory_queries_textfile_metrics(check, metric):
+def test_host_check_live_inventory_queries_textfile_metrics(check, metric, expected_max_series):
     expected = DataSourceResponse(
         source="prometheus:default",
         query=f'{metric}{{job="node-exporter"}}',
@@ -359,5 +359,33 @@ def test_host_check_live_inventory_queries_textfile_metrics(check, metric):
     assert "[success]" in output
     assert metric in client.requests[0].query
     assert "service=" not in client.requests[0].query
-    assert client.requests[0].max_series == 50
+    assert client.requests[0].max_series == expected_max_series
     assert "8000" in output and "python3" in output
+
+
+def test_host_check_live_processes_caps_series_points_and_characters():
+    expected = DataSourceResponse(
+        source="prometheus:default",
+        query='node_process_info{job="node-exporter"}',
+        time_range={"start": "2026-12-29T07:30:00+00:00", "end": "2026-12-29T08:05:00+00:00"},
+        data=[
+            {
+                "metric": {"job": "node-exporter", "comm": f"proc-{i}", "pid": str(i)},
+                "samples": [{"timestamp": "2026-12-29T08:00:00+00:00", "value": 1}],
+            }
+            for i in range(60)
+        ],
+        summary={"series_count": 60, "sample_count": 60, "series": [{"points": 1}] * 60},
+        trace_id="trace-ops-001",
+        status=DataSourceStatus.SUCCESS,
+    )
+    client = FakePrometheusClient(expected)
+    tool = HostCheckTool(_make_incident(), settings=_settings("live"), client=client)
+
+    output = tool.run('{"check":"processes","max_series":50,"max_points":120}')
+
+    sent = client.requests[0]
+    assert sent.max_series == 10
+    assert sent.max_points == 30
+    assert len(output) <= 4000
+    assert "additional records omitted" in output

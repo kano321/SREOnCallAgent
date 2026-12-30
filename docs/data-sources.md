@@ -217,7 +217,7 @@ services:
 
 ### 2. 补指标映射与告警映射（`metrics` / `alerts`）
 
-`metrics` 供 `metric_query` 按指标名查询，`alerts` 供告警名解析默认指标、查询窗口与日志关键词。两者缺一都会导致 `mapping_error: metric 'xxx' has no query mapping`（`live` 不回退 fixture）。
+`metrics` 供 `metric_query` 按指标名查询，`alerts` 供告警名解析默认指标、查询窗口与日志关键词。两者缺一都会导致 `mapping_error: metric 'xxx' has no query mapping`（`live` 不回退 fixture）。`TriageAgent` 会把 `metrics` 段的指标名清单作为 `available_metrics` 注入分诊提示词，因此新增指标映射后，规划阶段会自动知道可以查哪些指标，无需改 Agent 代码。
 
 ```yaml
 metrics:

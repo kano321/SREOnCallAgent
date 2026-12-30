@@ -43,7 +43,21 @@ DEFAULT_MAX_CHARACTERS = 12000
 DEFAULT_MAX_SERIES = 20
 INVENTORY_CHECKS = ("listening_ports", "processes")
 INVENTORY_MAX_SERIES = 50
+# Top-process snapshots carry one series per PID/comm and are only supporting
+# evidence for application alerts; keep their budget small so they cannot
+# crowd out business metrics from the investigation context.
+PROCESSES_MAX_SERIES = 10
+PROCESSES_MAX_POINTS = 30
+PROCESSES_MAX_CHARACTERS = 4000
 INSTANCE_PATTERN = re.compile(r"^[A-Za-z0-9._:-]+$")
+
+
+def _default_max_series(check: str) -> int:
+    if check == "processes":
+        return PROCESSES_MAX_SERIES
+    if check in INVENTORY_CHECKS:
+        return INVENTORY_MAX_SERIES
+    return DEFAULT_MAX_SERIES
 
 
 def _load_allowed_instances() -> Optional[set[str]]:
@@ -192,6 +206,7 @@ class HostCheckTool:
         source = "mapping:host_check"
         max_chars = _max_characters()
         max_series = DEFAULT_MAX_SERIES
+        check = ""
         trace_id = str(self.incident.get("trace_id") or "")
 
         try:
@@ -258,12 +273,14 @@ class HostCheckTool:
                 requested_end=payload.get("end"),
             )
 
-            # Inventory checks expose one series per port/process; allow a larger
-            # series budget so a busy host is not truncated at the default 20.
-            default_max_series = (
-                INVENTORY_MAX_SERIES if check in INVENTORY_CHECKS else DEFAULT_MAX_SERIES
+            # Inventory checks expose one series per port/process. Listening
+            # ports get a larger budget, while top processes are deliberately
+            # capped so a busy host does not flood the LLM context.
+            default_max_series = _default_max_series(check)
+            max_series = min(
+                max(1, int(payload.get("max_series") or default_max_series)),
+                default_max_series,
             )
-            max_series = int(payload.get("max_series") or default_max_series)
 
             # Use incident's resolved context only to satisfy MetricQueryRequest validation;
             # the actual PromQL comes strictly from host_metrics mapping.
@@ -278,7 +295,10 @@ class HostCheckTool:
                 metric=f"host_{check}",
                 query=promql,
                 step_seconds=int(payload.get("step_seconds") or mapping.step_seconds),
-                max_points=int(payload.get("max_points") or 120),
+                max_points=min(
+                    max(1, int(payload.get("max_points") or 120)),
+                    PROCESSES_MAX_POINTS if check == "processes" else 120,
+                ),
                 max_series=max_series,
                 max_results=max_series,
             )
@@ -303,7 +323,12 @@ class HostCheckTool:
             )
 
         self.last_response = response
-        return response.render_text(max_characters=max_chars, max_items=max_series)
+        render_chars = (
+            min(max_chars, PROCESSES_MAX_CHARACTERS)
+            if check == "processes"
+            else max_chars
+        )
+        return response.render_text(max_characters=render_chars, max_items=max_series)
 
     def _no_data_response(
         self,
