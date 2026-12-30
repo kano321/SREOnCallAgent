@@ -1,0 +1,8 @@
+---
+- name: SREOnCallAgent baseline deployment and reverse proxy setup
+  hosts: app_nodes
+  gather_facts: true
+  become: false
+  roles:
+    - demo_exporter
+    - nginx_proxy

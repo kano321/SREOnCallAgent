@@ -153,3 +153,11 @@ Kubernetes Ingress 已关闭代理缓冲并放宽超时时间。服务端使用�
 - 会话报告交接改为 MySQL 或对象存储。
 
 MySQL 也需要升级为高可用拓扑。在这些工作完成前，Kubernetes 部署明确保持单副本，不把演示架构包装成生产级高可用方案。
+
+
+## 增量扩展组件（主机巡检 / 网络诊断 / 自动化 / 实验环境）
+
+- **主机巡检（`host_check`）**：位于 [host_check_tool.py](../src/tools/host_check_tool.py)。`sample` 模式读取固定 fixture；`live` 模式复用 `PrometheusClient.query_range` 与 `config/data_sources.yaml` 中独立的 `host_metrics` 映射查询可选 `node-exporter` profile（不向主机指标注入 `service` 标签，不接受原始 PromQL 或 Shell 命令）。
+- **网络诊断（`network_diag`）**：位于 [network_diag_tool.py](../src/tools/network_diag_tool.py)。默认非 root `python:3.12-slim` 容器内仅使用 Python 标准库提供 `dns_lookup`、`tcp_connect`、`routes`、`/proc/net/tcp` `listening_ports`，并强制目标/端口白名单与 DNS 解析后 IP 校验（防 DNS rebinding）。ICMP ping、traceroute 与 tcpdump 仅在 `docker/netlab/compose.yml` 的 `netlab` profile 容器中提供。
+- **Ansible 受控封装**：`ansible/` 提供 `demo_exporter` 与 `nginx_proxy` 两个 role，[run_playbook.py](../scripts/run_playbook.py) 强制 playbook 白名单、默认 `--check`、显式 `--apply --confirm` 门禁与 JSONL 审计日志。
+- **可选实验与只读适配**：`docker/netlab/`（4 个最小能力网络实验）、`docker/vpnlab/`（WireGuard/wg-easy 演示与手工 `wg0.conf.example`）、[vsphere.py](../src/datasources/vsphere.py)（默认关闭的只读 `pyvmomi` 封装与 [vsphere-guide.md](vsphere-guide.md) 术语对照）。

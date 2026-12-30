@@ -1,0 +1,35 @@
+---
+- name: Ensure demo-exporter directory exists
+  ansible.builtin.file:
+    path: "{{ demo_exporter_dest | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Deploy demo_exporter.py script
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../docker/demo_exporter.py"
+    dest: "{{ demo_exporter_dest }}"
+    mode: "0644"
+
+- name: Verify demo_exporter syntax with python3
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -m
+      - py_compile
+      - "{{ demo_exporter_dest }}"
+  changed_when: false
+
+- name: Check demo-exporter health endpoint when running
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ demo_exporter_port }}/healthz"
+    status_code: 200
+    timeout: 3
+  register: exporter_health
+  failed_when: false
+  changed_when: false
+
+- name: Report demo-exporter health status
+  ansible.builtin.debug:
+    msg: >-
+      demo-exporter healthz status={{ exporter_health.status | default('unreachable') }}

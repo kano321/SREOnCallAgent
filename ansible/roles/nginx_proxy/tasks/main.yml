@@ -1,0 +1,27 @@
+---
+- name: Ensure nginx config directory exists
+  ansible.builtin.file:
+    path: "{{ nginx_conf_dir | default('/etc/nginx/conf.d') }}"
+    state: directory
+    mode: "0755"
+
+- name: Render SREOnCallAgent reverse proxy configuration
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: "{{ nginx_conf_dir | default('/etc/nginx/conf.d') }}/sre-oncall-agent.conf"
+    mode: "0644"
+
+- name: Validate nginx config if nginx binary is installed
+  ansible.builtin.command:
+    argv:
+      - nginx
+      - -t
+  register: nginx_test
+  failed_when: false
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Report nginx config validation
+  ansible.builtin.debug:
+    msg: >-
+      nginx -t rc={{ nginx_test.rc | default('skipped') }}

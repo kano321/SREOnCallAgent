@@ -62,6 +62,13 @@ class MetricMapping(BaseModel):
     step_seconds: int = Field(default=30, ge=1, le=3600)
 
 
+class HostMetricMapping(BaseModel):
+    query: str
+    lookback_seconds: int = Field(default=1800, ge=60, le=86400)
+    post_alert_seconds: int = Field(default=300, ge=0, le=3600)
+    step_seconds: int = Field(default=30, ge=1, le=3600)
+
+
 class AlertMapping(BaseModel):
     metric: Optional[str] = None
     metric_query: Optional[str] = None
@@ -100,6 +107,7 @@ class DataSourceSettings(BaseModel):
     datasources: Dict[str, Dict[str, HttpDataSourceConfig]]
     services: Dict[str, ServiceMapping]
     metrics: Dict[str, MetricMapping] = Field(default_factory=dict)
+    host_metrics: Dict[str, HostMetricMapping] = Field(default_factory=dict)
     alerts: Dict[str, AlertMapping] = Field(default_factory=dict)
     elasticsearch: ElasticsearchMapping = Field(default_factory=ElasticsearchMapping)
     required_labels: List[str] = Field(

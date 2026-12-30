@@ -111,3 +111,11 @@ EventSource 不能设置自定义请求头，因此前端会先用 Bearer Token 
 - 接入 Prometheus `query_range` 和 Elasticsearch `_search`，通过版本化映射、告警落库、trace ID、超时/重试/熔断、日志脱敏和结构化 Evidence 完成真实数据源调查。
 
 在 Redis 和 MySQL 高可用完成之前，不要写“支持生产级多副本”或“生产级高可用”。
+
+
+## 增量能力面试问答要点（克制表述）
+
+- **主机巡检为何独立 `host_metrics`？** `node_exporter` 指标无 `service` 标签，不能套用业务服务 PromQL 模板；独立白名单映射 + 可选 `node-exporter` profile 既保持默认栈耗时不变，又避免 LLM 注入原始 PromQL。
+- **为何不在 `app` 容器内直接跑 `ping` / `tcpdump`？** 默认镜像是非 root `python:3.12-slim`，无 `NET_RAW` / `NET_ADMIN` 能力；因此在应用容器内仅使用 Python 标准库（`socket` + `/proc/net/*`），需要特权能力的实验统一隔离到 `docker/netlab/` profile。
+- **如何防 DNS rebinding 与任意命令注入？** `network_diag` 先解析域名再校验所有返回 IP 是否落在允许 CIDR（默认 `127.0.0.0/8`、`::1/128`、`172.28.0.0/16`）；`run_playbook.py` 强制 playbook 白名单、`shell=False`、默认 `--check` 与审计日志。
+- **哪些能力仅为演示/只读？** `vpnlab` 为本地学习演示、`vsphere.py` 为默认关闭的只读适配（mock 单测），不能表述为生产 vCenter 运维经验。

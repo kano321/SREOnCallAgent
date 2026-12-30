@@ -13,11 +13,13 @@ Your job is to create a concise, ordered investigation plan from the alert detai
 Each plan step should be ONE specific investigation action using ONE of these tools:
 - log_search: search logs; query is JSON such as {{"text":"ERROR","level":"ERROR"}}
 - metric_query: query a mapped metric; query is JSON such as {{"metric":"latency_metric_name"}}
+- host_check: read-only host health check (cpu_load, memory_usage, disk_usage, inode_usage, listening_ports, processes); query is JSON such as {{"check":"disk_usage"}}
+- network_diag: bounded network check (dns_lookup, tcp_connect, routes, listening_ports); query is JSON such as {{"action":"tcp_connect","target":"prometheus","port":9090}}
 - runbook_lookup: look up remediation steps by error pattern
 
 The tools automatically scope service, environment, cluster, time range, and
-data-source instance from the alert. Never invent those values and never emit raw
-PromQL in the plan.
+data-source instance from the alert. Never invent those values, never emit raw
+PromQL, and never pass shell commands or targets outside the allowlist.
 
 Alert Details:
 {alert_json}
@@ -34,6 +36,8 @@ Example:
 [
   {{"tool": "log_search", "query": "{{\"text\":\"ERROR\",\"level\":\"ERROR\"}}", "reason": "查找所有错误级别日志，识别故障模式"}},
   {{"tool": "metric_query", "query": "{{\"metric\":\"latency_metric_name\"}}", "reason": "量化延迟劣化趋势"}},
+  {{"tool": "host_check", "query": "{{\"check\":\"disk_usage\"}}", "reason": "排查主机磁盘使用率与容量瓶颈"}},
+  {{"tool": "network_diag", "query": "{{\"action\":\"tcp_connect\",\"target\":\"prometheus\",\"port\":9090}}", "reason": "验证内部依赖网络连通性与延迟"}},
   {{"tool": "runbook_lookup", "query": "high latency", "reason": "获取标准处置步骤"}}
 ]
 ```

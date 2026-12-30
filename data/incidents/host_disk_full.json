@@ -1,0 +1,43 @@
+{
+  "incident_id": "INC-2026-0104",
+  "service": "checkout-service",
+  "environment": "development",
+  "cluster": "local",
+  "severity": "P2",
+  "affected_users": 420,
+  "labels": {
+    "service": "checkout-service",
+    "environment": "development",
+    "cluster": "local",
+    "metric": "disk_usage",
+    "node": "demo-node-01"
+  },
+  "alert": {
+    "name": "HostDiskUsageHigh",
+    "description": "Host root filesystem disk usage exceeded 90% on demo-node-01, causing checkout log writes and downstream calls to slow down.",
+    "metric": "disk_usage",
+    "threshold": 85.0,
+    "current_value": 92.4,
+    "timestamp": "2026-12-29T08:00:00Z"
+  },
+  "logs": [
+    {
+      "timestamp": "2026-12-29T07:58:12Z",
+      "level": "ERROR",
+      "message": "Failed to flush audit log buffer: disk usage 92.4% on / (no space left risk)"
+    },
+    {
+      "timestamp": "2026-12-29T07:59:03Z",
+      "level": "WARNING",
+      "message": "Temporary file write latency increased while flushing metrics"
+    }
+  ],
+  "metrics": {
+    "disk_usage_percent": {
+      "07:45": 78.2,
+      "07:50": 84.6,
+      "07:55": 89.8,
+      "08:00": 92.4
+    }
+  }
+}

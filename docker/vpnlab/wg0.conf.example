@@ -1,0 +1,26 @@
+# WireGuard 服务端示例配置（手工部署参考，切勿提交真实私钥！）
+# 真实私钥生成方式：
+#   wg genkey | tee server_private.key | wg pubkey > server_public.key
+#   wg genkey | tee client_private.key | wg pubkey > client_public.key
+
+[Interface]
+# VPN 隧道虚拟网卡地址
+Address = 10.8.0.1/24
+# UDP 监听端口
+ListenPort = 51820
+# 替换为 server_private.key 内容
+PrivateKey = <SERVER_PRIVATE_KEY>
+
+# 启用 IPv4 转发后，对 VPN 网段出口做 NAT（MASQUERADE）
+# 需确保 sysctl net.ipv4.ip_forward=1
+PostUp   = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE
+
+[Peer]
+# 客户端公钥（替换为 client_public.key 内容）
+PublicKey = <CLIENT_PUBLIC_KEY>
+# AllowedIPs 兼具两层含义：
+#   1) 出方向：哪些目的网段通过该 Peer 路由进隧道
+#   2) 入方向：仅允许该 Peer 使用哪些源 IP（防止 IP 欺骗）
+AllowedIPs = 10.8.0.2/32
+# 可选：若客户端在 NAT 后，建议客户端配置 PersistentKeepalive = 25

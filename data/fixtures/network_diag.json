@@ -1,0 +1,41 @@
+{
+  "collected_at": "2026-12-29T08:00:00Z",
+  "environment": "development",
+  "cluster": "local",
+  "note": "Sample fixture for offline network_diag demonstrations. ICMP ping and traceroute require the netlab compose profile.",
+  "actions": {
+    "dns_lookup": {
+      "target": "prometheus",
+      "resolved_ips": ["172.28.0.10"],
+      "latency_ms": 1.8,
+      "status": "ok",
+      "summary": "Resolved prometheus -> 172.28.0.10 in 1.8 ms"
+    },
+    "tcp_connect": {
+      "target": "prometheus",
+      "port": 9090,
+      "resolved_ip": "172.28.0.10",
+      "reachable": true,
+      "latency_ms": 3.4,
+      "status": "ok",
+      "summary": "TCP connect to prometheus:9090 (172.28.0.10) succeeded in 3.4 ms"
+    },
+    "routes": {
+      "default_gateway": "172.28.0.1",
+      "interface": "eth0",
+      "routes": [
+        {"iface": "eth0", "destination": "0.0.0.0", "gateway": "172.28.0.1", "mask": "0.0.0.0"},
+        {"iface": "eth0", "destination": "172.28.0.0", "gateway": "0.0.0.0", "mask": "255.255.0.0"}
+      ],
+      "summary": "Default route via 172.28.0.1 on eth0"
+    },
+    "listening_ports": {
+      "ports": [
+        {"proto": "tcp", "local_addr": "0.0.0.0", "port": 8000, "state": "LISTEN"},
+        {"proto": "tcp", "local_addr": "0.0.0.0", "port": 8001, "state": "LISTEN"},
+        {"proto": "tcp", "local_addr": "0.0.0.0", "port": 9090, "state": "LISTEN"}
+      ],
+      "summary": "3 TCP listening sockets found"
+    }
+  }
+}

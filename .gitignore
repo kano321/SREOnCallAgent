@@ -220,3 +220,4 @@ __marimo__/
 # local additions
 .idea/
 data/*.db
+.workbuddy/

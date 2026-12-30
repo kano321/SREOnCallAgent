@@ -234,8 +234,56 @@ services:
       prometheus:
         condition: service_healthy
 
+  # Optional host-level metrics exporter (not started by default).
+  # Enable with: docker compose --profile node-exporter up -d
+  # --path.procfs/--path.sysfs bind-mounted from the host root give host-level
+  # CPU, memory, network and process statistics without requiring host networking.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    profiles: ["node-exporter"]
+    restart: unless-stopped
+    ports:
+      - "9100:9100"
+    command:
+      - "--path.rootfs=/host"
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--collector.textfile.directory=/textfile"
+    volumes:
+      - "/:/host:ro,rslave"
+      - "node-exporter-textfiles:/textfile:ro"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9100/metrics >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  # Read-only inventory collector for node_exporter textfile collector.
+  # Produces real listening-port and top-process lists from the host /proc.
+  host-inventory:
+    build:
+      context: .
+      dockerfile: docker/host_inventory/Dockerfile
+    image: sre-host-inventory:local
+    profiles: ["node-exporter"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      HOST_PROC_ROOT: /host/proc
+      TEXTILE_DIR: /textfile
+      HOST_INVENTORY_INTERVAL_SECONDS: ${HOST_INVENTORY_INTERVAL_SECONDS:-30}
+      HOST_INVENTORY_MAX_PORTS: ${HOST_INVENTORY_MAX_PORTS:-20}
+      HOST_INVENTORY_MAX_PROCESSES: ${HOST_INVENTORY_MAX_PROCESSES:-10}
+    volumes:
+      - "/:/host:ro,rslave"
+      - "node-exporter-textfiles:/textfile"
+
 volumes:
   elasticsearch-data:
   grafana-data:
   mysql-data:
   prometheus-data:
+  node-exporter-textfiles:

@@ -1,0 +1,94 @@
+{
+  "host": "demo-node-01",
+  "environment": "development",
+  "cluster": "local",
+  "collected_at": "2026-12-29T08:00:00Z",
+  "checks": {
+    "cpu_load": {
+      "unit": "load_average",
+      "load_1m": 3.42,
+      "load_5m": 2.95,
+      "load_15m": 2.18,
+      "cpu_cores": 4,
+      "usage_percent": 82.5,
+      "status": "warning",
+      "summary": "CPU 1m load 3.42 on 4 cores (usage 82.5%)"
+    },
+    "memory_usage": {
+      "unit": "bytes",
+      "total_bytes": 17179869184,
+      "available_bytes": 3221225472,
+      "used_bytes": 13958643712,
+      "usage_percent": 81.25,
+      "swap_used_bytes": 268435456,
+      "status": "warning",
+      "summary": "Memory usage 81.25% (13.0 GiB / 16.0 GiB)"
+    },
+    "disk_usage": {
+      "unit": "percent",
+      "mounts": [
+        {
+          "mountpoint": "/",
+          "device": "/dev/vda1",
+          "fstype": "ext4",
+          "total_gb": 100.0,
+          "used_gb": 92.4,
+          "avail_gb": 7.6,
+          "usage_percent": 92.4,
+          "status": "critical"
+        },
+        {
+          "mountpoint": "/var/log",
+          "device": "/dev/vdb1",
+          "fstype": "ext4",
+          "total_gb": 50.0,
+          "used_gb": 44.1,
+          "avail_gb": 5.9,
+          "usage_percent": 88.2,
+          "status": "warning"
+        }
+      ],
+      "summary": "Root filesystem / is at 92.4% usage; /var/log is at 88.2%"
+    },
+    "inode_usage": {
+      "unit": "percent",
+      "mounts": [
+        {
+          "mountpoint": "/",
+          "total_inodes": 6553600,
+          "used_inodes": 1835008,
+          "usage_percent": 28.0,
+          "status": "ok"
+        },
+        {
+          "mountpoint": "/var/log",
+          "total_inodes": 3276800,
+          "used_inodes": 2785280,
+          "usage_percent": 85.0,
+          "status": "warning"
+        }
+      ],
+      "summary": "/var/log inode usage at 85.0%"
+    },
+    "listening_ports": {
+      "ports": [
+        {"proto": "tcp", "local_addr": "0.0.0.0:8000", "service": "sre-oncall-agent", "state": "LISTEN"},
+        {"proto": "tcp", "local_addr": "0.0.0.0:8001", "service": "demo-exporter", "state": "LISTEN"},
+        {"proto": "tcp", "local_addr": "0.0.0.0:9090", "service": "prometheus", "state": "LISTEN"},
+        {"proto": "tcp", "local_addr": "0.0.0.0:9100", "service": "node_exporter", "state": "LISTEN"},
+        {"proto": "tcp", "local_addr": "0.0.0.0:9200", "service": "elasticsearch", "state": "LISTEN"}
+      ],
+      "summary": "5 expected TCP listening ports present"
+    },
+    "processes": {
+      "running": 142,
+      "blocked": 2,
+      "top": [
+        {"name": "python3", "pid": 1042, "cpu_percent": 31.4, "mem_percent": 12.8},
+        {"name": "java", "pid": 1188, "cpu_percent": 24.1, "mem_percent": 38.2},
+        {"name": "mysqld", "pid": 980, "cpu_percent": 16.5, "mem_percent": 18.4}
+      ],
+      "summary": "142 running processes, 2 blocked on I/O"
+    }
+  }
+}

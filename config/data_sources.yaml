@@ -209,3 +209,40 @@ alerts:
     metric_query: 'increase(sre_investigations_total{service="{{service}}",environment="{{environment}}",cluster="{{cluster}}"}[5m])'
     log_text: 'investigation failed OR exception OR ERROR'
     log_level: ERROR
+
+# Host-level metrics (node_exporter) do not carry a `service` label.
+# Enable the optional compose profile `--profile node-exporter` to scrape them.
+host_metrics:
+  cpu_load:
+    query: 'node_load1{job="node-exporter"{{instance_filter}}}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  memory_usage:
+    query: '(1 - (node_memory_MemAvailable_bytes{job="node-exporter"{{instance_filter}}} / node_memory_MemTotal_bytes{job="node-exporter"{{instance_filter}}})) * 100'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  disk_usage:
+    query: '(1 - (node_filesystem_avail_bytes{job="node-exporter",fstype!~"tmpfs|overlay"{{instance_filter}}} / node_filesystem_size_bytes{job="node-exporter",fstype!~"tmpfs|overlay"{{instance_filter}}})) * 100'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  inode_usage:
+    query: '(1 - (node_filesystem_files_free{job="node-exporter",fstype!~"tmpfs|overlay"{{instance_filter}}} / node_filesystem_files{job="node-exporter",fstype!~"tmpfs|overlay"{{instance_filter}}})) * 100'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  # Listening-port and top-process lists are produced by the host-inventory
+  # textfile collector (docker/host_inventory/collector.py) and exposed by
+  # node_exporter; they share the same host-level semantics as sample fixtures.
+  listening_ports:
+    query: 'node_listening_port{job="node-exporter"{{instance_filter}}}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30
+  processes:
+    query: 'node_process_info{job="node-exporter"{{instance_filter}}}'
+    lookback_seconds: 1800
+    post_alert_seconds: 300
+    step_seconds: 30

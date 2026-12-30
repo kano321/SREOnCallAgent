@@ -1300,3 +1300,13 @@ curl http://app:8000/metrics
 - [面试演示指南](interview-guide.md)
 - [功能验证测试文档](feature-acceptance-test.md)
 - [Kubernetes 部署](../deploy/k8s/README.md)
+
+
+## 工具清单增量更新
+
+在原有 `log_search`、`metric_query`、`runbook_lookup` 三个工具基础上，新增：
+
+- `host_check`（`src/tools/host_check_tool.py`）：只读主机健康巡检（CPU 负载、内存、磁盘、inode、监听端口、进程）。
+- `network_diag`（`src/tools/network_diag_tool.py`）：有界网络连通性与延迟诊断（DNS、TCP、路由、监听端口；ICMP/traceroute/tcpdump 位于 `netlab` profile）。
+
+两个新工具均遵循 `DataSourceResponse` 三态契约（`success` / `no_data` / `error`），在 `InvestigationAgent._execute_tool` 中自动归档到 `findings["queries"]` 以及 `evidence` / `data_gaps` / `tool_errors`。

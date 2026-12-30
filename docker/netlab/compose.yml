@@ -1,0 +1,84 @@
+# Optional Docker networking labs (not started with main docker-compose.yml).
+# Start with: docker compose -f docker/netlab/compose.yml --profile netlab up -d
+# Each container uses only minimal Linux capabilities (NET_ADMIN / NET_RAW),
+# never `privileged: true`.
+
+name: sre-netlab
+
+networks:
+  netlab_a:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.10.0/24
+  netlab_b:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.20.0/24
+
+services:
+  # Lab 1: tcpdump capture & filtering
+  netlab-tcpdump:
+    image: nicolaka/netshoot:latest
+    profiles: ["netlab"]
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    command: ["sleep", "infinity"]
+    networks:
+      netlab_a:
+        ipv4_address: 172.28.10.10
+
+  # Lab 2: DHCP server / client simulation (dnsmasq)
+  netlab-dhcp:
+    image: alpine:3.20
+    profiles: ["netlab"]
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    command:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache dnsmasq iproute2 iputils >/dev/null 2>&1 || true
+        sleep infinity
+    networks:
+      netlab_a:
+        ipv4_address: 172.28.10.20
+
+  # Lab 3: Static / RIP / OSPF routing (FRR)
+  netlab-router:
+    image: quay.io/frrouting/frr:10.1.1
+    profiles: ["netlab"]
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    networks:
+      netlab_a:
+        ipv4_address: 172.28.10.1
+      netlab_b:
+        ipv4_address: 172.28.20.1
+
+  # Lab 4: iptables default DROP + DNAT + logging
+  netlab-fw:
+    image: alpine:3.20
+    profiles: ["netlab"]
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache iptables iproute2 iputils tcpdump >/dev/null 2>&1 || true
+        sleep infinity
+    networks:
+      netlab_a:
+        ipv4_address: 172.28.10.30
+      netlab_b:
+        ipv4_address: 172.28.20.30

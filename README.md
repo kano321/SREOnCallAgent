@@ -9,7 +9,7 @@
 凌晨 3 点生产告警响起，值班 SRE 必须顶着压力完成分诊、排查日志与指标、查阅 Runbook、撰写复盘报告。本项目用三阶段智能体流水线自动化整个工作流：
 
 - **第一阶段：TriageAgent（分诊，Plan-and-Solve）**：把原始告警 JSON 转化为有序的调查计划。
-- **第二阶段：InvestigationAgent（调查，ReAct）**：循环使用日志搜索、指标查询、Runbook 查阅三个工具定位根因。
+- **第二阶段：InvestigationAgent（调查，ReAct）**：循环使用日志搜索、指标查询、主机巡检、网络诊断、Runbook 查阅五个工具定位根因。
 - **第三阶段：PostmortemAgent（复盘，Reflection）**：起草结构化 RCA 报告，按质量标准自我评审并修订。
 
 ## 🏗️ 系统架构
@@ -32,8 +32,9 @@ flowchart LR
 
 ## ✨ 核心功能
 
-- [x] 三个故障样例：数据库连接池耗尽、内存泄漏 OOM、外部 API 限流级联。
-- [x] ReAct 调查循环，内置三个工具：`log_search`、`metric_query`、`runbook_lookup`。
+- [x] 四个故障样例：数据库连接池耗尽、内存泄漏 OOM、外部 API 限流级联、主机磁盘满。
+- [x] ReAct 调查循环，内置五个工具：`log_search`、`metric_query`、`host_check`、`network_diag`、`runbook_lookup`。
+- [x] 可选主机指标 profile（`--profile node-exporter`）、受控 Ansible 剧本封装（`scripts/run_playbook.py`）、Docker 网络实验（`docker/netlab/`）、WireGuard VPN 演示（`docker/vpnlab/`）及只读 vSphere 适配（`src/datasources/vsphere.py`，默认关闭）。
 - [x] Reflection 复盘报告：草稿、评审、修订循环。
 - [x] FastAPI REST 后端和 Web 监控台。
 - [x] SSE 实时推送 Thought、Action、Observation 和报告生成进度。

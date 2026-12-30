@@ -326,3 +326,87 @@ def test_llm_budget_exhaustion_is_explicit(monkeypatch):
 
     assert exc.value.category == "budget_exhausted"
     assert llm.client.chat.completions.calls == 0
+
+
+def test_investigation_archives_host_check_and_network_diag_responses():
+    events = []
+    llm = FakeLLM(
+        [
+            'Thought: check disk usage\nAction: host_check[{"check":"disk_usage"}]',
+            'Thought: check tcp connectivity\nAction: network_diag[{"action":"tcp_connect","target":"prometheus","port":9090}]',
+            "Thought: done\nAction: Finish[Root filesystem usage is high at 92.4%]",
+        ]
+    )
+    incident = pipeline.load_incident("host_disk_full")
+    agent = InvestigationAgent(
+        llm,
+        incident,
+        str(pipeline.RUNBOOKS_DIR),
+        emit=events.append,
+        verbose=False,
+    )
+
+    findings = agent.run(
+        [
+            {"tool": "host_check", "query": '{"check":"disk_usage"}', "reason": "check disk"},
+            {"tool": "network_diag", "query": '{"action":"tcp_connect","target":"prometheus","port":9090}', "reason": "check network"},
+        ]
+    )
+
+    assert "host_check" in agent.tools
+    assert "network_diag" in agent.tools
+    assert {item["tool"] for item in findings["evidence"]} == {"host_check", "network_diag"}
+    assert len(findings["queries"]) == 2
+    assert any(e["type"] == "step" and "host_check" in str(e.get("action")) for e in events)
+    assert any(e["type"] == "step" and "network_diag" in str(e.get("action")) for e in events)
+
+
+def test_investigation_archives_new_tool_no_data_and_error_states():
+    incident = pipeline.load_incident("host_disk_full")
+    agent = InvestigationAgent(FakeLLM([]), incident, str(pipeline.RUNBOOKS_DIR), verbose=False)
+    findings = {
+        "evidence": [],
+        "queries": [],
+        "data_gaps": [],
+        "tool_errors": [],
+        "root_cause": "",
+        "runbook_steps": [],
+    }
+
+    no_data_resp = DataSourceResponse(
+        source="prometheus:node-exporter",
+        query="cpu_load",
+        time_range={"start": "", "end": ""},
+        data=[],
+        summary={"message": "no node_exporter data"},
+        trace_id="t-1",
+        status=DataSourceStatus.NO_DATA,
+    )
+    agent.tools["host_check"] = SimpleNamespace(
+        name="host_check",
+        description="host check",
+        last_response=no_data_resp,
+        run=lambda q: "[no_data]",
+    )
+    agent._execute_tool("host_check", '{"check":"cpu_load"}', findings)
+    assert len(findings["data_gaps"]) == 1
+    assert findings["data_gaps"][0]["tool"] == "host_check"
+
+    err_resp = DataSourceResponse.error(
+        source="local:network_diag",
+        query="tcp_connect:8.8.8.8:443",
+        request=None,
+        error_type="allowlist_denied",
+        message="blocked",
+        trace_id="t-1",
+    )
+    agent.tools["network_diag"] = SimpleNamespace(
+        name="network_diag",
+        description="network diag",
+        last_response=err_resp,
+        run=lambda q: "[error]",
+    )
+    agent._execute_tool("network_diag", '{"action":"tcp_connect","target":"8.8.8.8","port":443}', findings)
+    assert len(findings["tool_errors"]) == 1
+    assert findings["tool_errors"][0]["tool"] == "network_diag"
+    assert len(findings["queries"]) == 2

@@ -40,6 +40,7 @@ def test_fixtures_are_sorted(authenticated_client):
     assert response.json()["incidents"] == [
         "db_pool_exhaustion",
         "external_api_ratelimit",
+        "host_disk_full",
         "memory_leak_oom",
     ]
 

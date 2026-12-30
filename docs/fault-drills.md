@@ -142,3 +142,22 @@ kubectl -n sre-oncall rollout status deployment/sre-oncall-agent
 恢复确认：
 防复发行动：
 ```
+
+
+## 增量演练：主机磁盘满与网络实验
+
+1. **主机磁盘满故障样例**：`data/incidents/host_disk_full.json`，在 `sample` 模式下配合 `host_check[{"check":"disk_usage"}]` 与 `network_diag[{"action":"tcp_connect","target":"prometheus","port":9090}]` 演示从告警计划到 SSE step 再到 `findings` 证据归档的完整链路。
+2. **Docker 网络实验（`netlab` profile）**：
+   ```bash
+   docker compose -f docker/netlab/compose.yml --profile netlab up -d
+   bash docker/netlab/tcpdump/check.sh
+   bash docker/netlab/dhcp/check.sh
+   bash docker/netlab/ospf/check.sh
+   bash docker/netlab/iptables/check.sh
+   ```
+3. **Ansible 本地 check / apply 演示**：
+   ```bash
+   python scripts/run_playbook.py site
+   python scripts/run_playbook.py site --apply --confirm
+   ```
+   审计日志默认写入 `output/ansible_audit.log`。

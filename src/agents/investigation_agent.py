@@ -4,8 +4,10 @@ import os
 from typing import Callable, Dict, Any, List, Optional
 
 from src.core.llm_client import HelloAgentsLLM
+from src.tools.host_check_tool import HostCheckTool
 from src.tools.log_search_tool import LogSearchTool
 from src.tools.metric_query_tool import MetricQueryTool
+from src.tools.network_diag_tool import NetworkDiagTool
 from src.tools.runbook_tool import RunbookLookupTool
 from src.datasources.contracts import DataSourceStatus
 from src.datasources.config import load_data_source_settings
@@ -33,10 +35,12 @@ Follow the investigation plan step by step. For each step:
 2. Action: Call ONE tool using this EXACT format: tool_name[query string]
    - log_search[{{"text": "keyword", "level": "ERROR"}}]
    - metric_query[{{"metric": "mapped_metric_name"}}]
+   - host_check[{{"check": "disk_usage"}}]
+   - network_diag[{{"action": "tcp_connect", "target": "prometheus", "port": 9090}}]
    - runbook_lookup[error pattern keyword]
    The tool derives service, environment, cluster, and the safe time window
    from the current incident. Do not invent or change those values.
-   Do not generate raw PromQL unless the tool description explicitly allows it.
+   Do not generate raw PromQL, shell commands, SSH targets, packet filters, or targets outside the allowlist.
 3. After all plan steps are complete, write: Finish[your root cause conclusion]
 
 Treat observations as one of three distinct outcomes:
@@ -103,6 +107,8 @@ class InvestigationAgent:
         self.tools = {
             "log_search": log_tool,
             "metric_query": metric_tool,
+            "host_check": HostCheckTool(incident, settings=self.data_source_settings),
+            "network_diag": NetworkDiagTool(incident, settings=self.data_source_settings),
             "runbook_lookup": runbook_tool,
         }
 
@@ -248,7 +254,7 @@ class InvestigationAgent:
         result = tool.run(query)
         response = getattr(tool, "last_response", None)
 
-        if tool_name in ("log_search", "metric_query") and response is not None:
+        if response is not None:
             findings["queries"].append(response.model_dump(mode="json"))
             if response.status == DataSourceStatus.SUCCESS and response.data:
                 findings["evidence"].append(

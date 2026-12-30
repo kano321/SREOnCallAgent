@@ -29,3 +29,12 @@ scrape_configs:
         labels:
           environment: development
           cluster: local
+
+  # Optional: started only when using `docker compose --profile node-exporter up -d`
+  - job_name: node-exporter
+    static_configs:
+      - targets:
+          - node-exporter:9100
+        labels:
+          environment: development
+          cluster: local

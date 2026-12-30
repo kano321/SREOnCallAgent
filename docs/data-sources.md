@@ -175,3 +175,16 @@ $env:ELK_URL="http://localhost:9201"
    `findings.evidence`, `findings.data_gaps`, and `findings.tool_errors`.
 6. Confirm dashboard alerts for data-source latency, failure, no-data, truncation,
    and mapping errors.
+
+
+## 主机级指标映射（`host_metrics`）
+
+`node_exporter` 采集的主机指标不含 `service` 标签，因此不能直接复用 `metrics` 段的 `service="{{service}}"` 模板。仓库在 `config/data_sources.yaml` 中新增了独立的 `host_metrics` 映射段（固定检查项白名单：`cpu_load`、`memory_usage`、`disk_usage`、`inode_usage`、`listening_ports`、`processes`）：
+
+- 主 `docker-compose.yml` 默认栈**不启动** `node-exporter`，启用方式：`docker compose --profile node-exporter up -d`（同时启动 `host-inventory` 采集容器）。
+- `docker/prometheus.yml` 已预置 `node-exporter` scrape job（`node-exporter:9100`）。
+- `node-exporter` 通过 `--path.rootfs=/host`、`--path.procfs=/host/proc`、`--path.sysfs=/host/sys` 读取宿主机 `/proc` 与 `/sys`，因此 CPU、内存、磁盘、网络与进程指标均为宿主机视角，无需 `network_mode: host`。
+- `listening_ports` 与 `processes` 由只读采集容器 `docker/host_inventory/collector.py` 定时解析宿主机 `/proc/net/tcp{,6}` 与 `/proc/<pid>/stat`，以 Prometheus textfile 格式写入共享卷，再由 `node-exporter` 的 textfile collector 暴露为 `node_listening_port{addr,port,proto}` 与 `node_process_info{comm,pid,cpu_percent,mem_percent}`。两者在 `sample` 与 `live` 模式下语义一致（真实端口清单与 Top 进程列表）。
+- 采集限制：默认最多 20 个监听端口、Top 10 进程（可通过 `HOST_INVENTORY_MAX_PORTS`、`HOST_INVENTORY_MAX_PROCESSES`、`HOST_INVENTORY_INTERVAL_SECONDS` 调整）；不采集完整命令行，避免密钥通过 label 泄露；`host_check` 对这两项使用更大的 `max_series=50` 与 `render_text(max_items=50)`。
+- 未启动该 profile 或 Prometheus 无对应样本时，`host_check` 在 `live` 模式下稳定返回 `NO_DATA` 并给出启用说明，**不会回退到 fixture 数据**。
+- 可通过 `HOST_CHECK_ALLOWED_INSTANCES` 限制允许查询的 `instance` 标签白名单。
