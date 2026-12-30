@@ -334,6 +334,35 @@ docker compose logs --tail=20 host-inventory
 2. `docker-compose.yml` 默认 `DATA_SOURCE_MODE: ${DATA_SOURCE_MODE:-sample}`，但 `.env` 中的 `live` 会覆盖它；若要改成默认 live，把这一行改为 `:-live`。
 3. 在 Windows Docker Desktop 上 `/` 挂载的是 WSL2 Linux VM 的根目录，看到的是 VM 视角；真正的宿主机视角需在 Linux 虚拟机/服务器上验收。
 
+### 6.5 自动告警闭环（主演示，推荐）
+
+左侧「事故选择」只是手动测试/复现入口；真正的自动主线是 **Prometheus 规则 → Alertmanager → `/webhook/alert` → 后台 AI 调查 → 报告落库**，前端已订阅 `/webhook/events`，会自动弹出实时调查卡片。
+
+1. 打开监控台，确认顶部显示「● 告警流已连接」。
+2. 在虚拟机注入一次真实故障（`checkout` 为「DB 慢查询 → 连接池耗尽」级联故障）：
+
+```bash
+curl -X POST http://127.0.0.1:8001/control/inject \
+  -H 'Content-Type: application/json' \
+  -d '{"service":"checkout-service","profile":"checkout","duration_seconds":600}'
+```
+
+3. 等约 40–60 秒（抓取 5s + 规则 `for: 30s` + Alertmanager 分组 + AI 调查），页面应**自动弹出「🚨 自动告警」卡片**，依次显示 plan、step、root_cause、report，完成后自动展开复盘报告；「历史报告」中也会新增一条「系统」来源的报告。
+4. 核对后台状态与报告：
+
+```bash
+docker compose exec mysql mysql -usre -psre_dev_password sre_agent \
+  -e "SELECT incident_id, service, processing_status, error_message FROM alert_events ORDER BY received_at DESC LIMIT 5;"
+```
+
+`processing_status=accepted` 表示 AI 调查仍在进行中；完成后变为 `completed`，失败变为 `failed` 并写入 `error_message`。若页面没弹卡片但状态已 `completed`，说明打开页面时调查已结束，去「历史报告」查看即可（历史事件不会重播）。
+
+5. 测完清场：
+
+```bash
+curl -X POST http://127.0.0.1:8001/control/reset
+```
+
 ---
 
 ## 7. 可选模块（按需，默认不随主栈启动）

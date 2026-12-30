@@ -190,7 +190,7 @@ FastAPI -> 广播 alert 事件到 /webhook/events
 FastAPI -> MySQL 保存报告
 ```
 
-当前监控台主要订阅单次调查的 `/incidents/investigate/stream`。自动告警事件接口已经存在，但还没有独立的前端告警事件面板。
+监控台同时订阅两条 SSE 流：单次调查的 `/incidents/investigate/stream`，以及自动告警事件的 `/webhook/events`。收到 Alertmanager 推送的 `alert` 事件后，前端自动创建一张「🚨 自动告警」调查卡片，实时展示 plan / step / report，并在 `alert_done` 时展开报告。
 
 #### 历史报告读取
 
@@ -751,8 +751,8 @@ LLM_REQUEST_BUDGET_SECONDS
 
 监控台页面包括：
 
-- 顶部服务状态和 LLM 检测按钮。
-- 左侧事故样例。
+- 顶部服务状态、LLM 检测按钮和自动告警流连接状态。
+- 左侧事故样例（手动测试/复现入口）。
 - 左侧历史报告搜索、来源筛选、多选批量删除和下载。
 - 中央标签页工作区，多个调查或报告一次只展示一个。
 - 自动滚动开关。
@@ -784,6 +784,8 @@ state = {
 | `createRunCard()` | 创建调查/报告卡片和标签页 |
 | `handleEvent()` | 按 SSE 事件类型更新进度和日志 |
 | `runInvestigation()` | 刷新 Cookie 后创建 EventSource 并订阅调查流 |
+| `connectAlertStream()` | 刷新 Cookie 后订阅 `/webhook/events` 自动告警流 |
+| `handleAlertEvent()` | 按自动告警事件创建卡片、复用 `handleEvent()` 推进并在完成时展开报告 |
 | `loadIncidents()` | 获取故障样例 |
 | `loadReports()` | 按来源和关键词分页获取报告 |
 | `loadReport()` | 打开报告标签页，重复打开时聚焦已有标签 |
@@ -809,6 +811,17 @@ SSE 事件处理：
 | `report` | 渲染 Markdown 报告 |
 | `error` | 展示调查错误 |
 | `done` | 关闭 EventSource、刷新历史报告 |
+
+自动告警流（`/webhook/events`）额外事件：
+
+| 事件 | 前端行为 |
+|---|---|
+| `connected` | 顶部显示「● 告警流已连接」 |
+| `alert` | 自动创建「🚨 自动告警」调查卡片并显示告警摘要 |
+| `alert_done` | 标记完成、展开报告、刷新历史报告 |
+| `alert_error` | 在卡片中显示自动调查失败原因 |
+| `alert_rejected` | 在连接状态提示告警被拒绝及原因 |
+| `persistence_warning` | 在卡片中提示报告持久化失败 |
 
 ### 11.4 `static/style.css`
 

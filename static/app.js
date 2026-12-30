@@ -258,7 +258,7 @@ function closeRun(runId) {
   const run = state.runs.get(runId);
   if (!run) return;
   if (run.es) { run.es.close(); }
-  if (run.ref && run.ref.startsWith("live-")) {
+  if (run.ref && (run.ref.startsWith("live-") || run.ref.startsWith("alert-"))) {
     state.runningByIncident.delete(run.incidentId);
   }
   const runIds = [...state.runs.keys()];
@@ -472,6 +472,114 @@ async function runInvestigation() {
     // 服务端关闭流（done 之后）会触发 onerror；已处理过 done 则忽略
     const run = state.runs.get(runId);
     if (run && run.es === es) finishRun(runId);
+  };
+}
+
+/* ---------------- 自动告警事件流（Alertmanager → AI 调查） ---------------- */
+
+function alertRunId(incidentId) {
+  if (!incidentId) return null;
+  const viaMap = state.runningByIncident.get(incidentId);
+  if (viaMap !== undefined && state.runs.has(viaMap)) return viaMap;
+  return findRunByRef("alert-" + incidentId);
+}
+
+function setAlertStreamStatus(text, cls, title) {
+  const el = $("#alertStreamStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "status " + (cls || "llm");
+  if (title) el.title = title;
+}
+
+function handleAlertEvent(ev) {
+  switch (ev.type) {
+    case "connected":
+      setAlertStreamStatus("● 告警流已连接", "ok", "Alertmanager 自动告警实时订阅中");
+      return;
+
+    case "alert": {
+      const existing = alertRunId(ev.incident_id);
+      if (existing !== null) {
+        logLine(state.runs.get(existing).card.querySelector(".run-console"), "warn",
+          `⚠️ 收到重复告警：${esc(ev.incident_id)}，沿用当前调查卡片`);
+        return;
+      }
+      const title = `🚨 自动告警 · ${ev.severity || ""} · ${ev.service || ""} · ${ev.incident_id}`;
+      const { runId, card } = createRunCard(
+        ev.incident_id,
+        "alert-" + ev.incident_id,
+        title,
+      );
+      state.runningByIncident.set(ev.incident_id, runId);
+      logLine(card.querySelector(".run-console"), "warn",
+        `🚨 收到自动告警：${esc(ev.description || ev.metric || ev.incident_id)}` +
+        (ev.value !== undefined && ev.value !== null
+          ? `（当前值 ${esc(ev.value)}，阈值 ${esc(ev.threshold)}）`
+          : ""));
+      return;
+    }
+
+    case "alert_done": {
+      const runId = alertRunId(ev.incident_id);
+      if (runId === null) return;
+      updateProgress(runId, 100);
+      logLine(state.runs.get(runId).card.querySelector(".run-console"), "done",
+        "🏁 自动调查结束");
+      setRunStatus(runId, "done", "✅ 已完成");
+      finishRun(runId);
+      focusCard(runId);
+      loadReports(state.reportKeyword, false);
+      return;
+    }
+
+    case "alert_error": {
+      const runId = alertRunId(ev.incident_id);
+      if (runId === null) return;
+      logLine(state.runs.get(runId).card.querySelector(".run-console"), "error",
+        `❌ 自动调查出错：${esc(ev.message || "未知错误")}`);
+      setRunStatus(runId, "error", "❌ 调查失败");
+      finishRun(runId);
+      return;
+    }
+
+    case "persistence_warning": {
+      const runId = state.activeRunId;
+      const run = runId !== null ? state.runs.get(runId) : null;
+      if (run) {
+        logLine(run.card.querySelector(".run-console"), "warn",
+          `⚠️ ${esc(ev.message || "报告持久化失败")}`);
+      }
+      return;
+    }
+
+    case "alert_rejected":
+      setAlertStreamStatus("● 告警流已连接", "ok",
+        "最近一条告警被拒绝：" + (ev.reason || "上下文校验失败"));
+      return;
+  }
+
+  // stage / plan / step / root_cause / draft / critique / revise / report / error
+  const runId = alertRunId(ev.incident_id);
+  if (runId !== null) handleEvent(runId, ev);
+}
+
+async function connectAlertStream() {
+  try {
+    const session = await authFetch("/auth/session", { method: "POST" });
+    if (!session.ok) throw new Error("无法建立 SSE 会话");
+  } catch (err) {
+    setAlertStreamStatus("告警流不可用", "bad", String(err));
+    return;
+  }
+  const es = new EventSource("/webhook/events");
+  state.alertStream = es;
+  es.onmessage = (e) => {
+    try { handleAlertEvent(JSON.parse(e.data)); } catch (_) { /* 忽略坏消息 */ }
+  };
+  es.onerror = () => {
+    setAlertStreamStatus("告警流重连中…", "llm",
+      "与 /webhook/events 的连接中断，浏览器正在自动重连");
   };
 }
 
@@ -775,3 +883,4 @@ loadIncidents();
 loadReports(state.reportKeyword, false);
 pollHealth();
 setInterval(pollHealth, 15000);
+connectAlertStream();
